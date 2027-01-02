@@ -6,6 +6,7 @@ import { createHpxVtSource, type HpxVtSource } from "./healpix-vt-src.ts";
 import { hpxToTileFrame, healpixGrid } from "./tilegrid.ts";
 import { buildHpxTilePayload, type TilePayload } from "./tilepayload.ts";
 import { mergeTiles, type MergedScene } from "./scene.ts";
+import { SMALL_BUILDING } from "./bldheight.ts";
 import type { Style } from "./build.ts";
 import type { DecodedTile } from "./tileformat.ts";
 
@@ -36,7 +37,7 @@ export function hpxOsmTrialStyle(opts: { water?: string | null; only?: boolean }
 /** ?hpxvt=only（基図を隠して HEALPix だけで描く・2026-11-29 本人裁定）で足す物：建物の押し出しの申告と、線に沿う名前。
  *  焼いた建物は属性を持たない（bake-healpix-osm.mjs）＝高さは一律（基図の GSI も実の高さは使っていない＝既定 10 m で立つ）。建物は最も細かい段（Norder 12＝style の z15）にだけある */
 export const HPX_ONLY_MINOR = "#cfcfcf";
-export const HPX_ONLY_SCHEMA = { buildings: { layer: "buildings", defaultHeight: 10, heightKey: "height", minHeightKey: "min_height", groundKey: "ground" } };
+export const HPX_ONLY_SCHEMA = { buildings: { layer: "buildings", defaultHeight: 10, ...SMALL_BUILDING, heightKey: "height", minHeightKey: "min_height", groundKey: "ground" } };
 /** 線に沿う名前（道・鉄道・川）。名前は焼きで Norder 9〜10（style の z12〜13）から持つ。字の大きさ・縁取りは基図の注記に近い地味な物 */
 function hpxNameLayers(waterText: string): Style["layers"] {
 	const halo = { "text-halo-color": "#ffffff", "text-halo-width": 1.5 };

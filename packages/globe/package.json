@@ -59,19 +59,19 @@
 		"@ortho-earth/ephem": "^1.4.0",
 		"@ortho-earth/h3": "^0.2.0",
 		"@ortho-earth/tile-formats": "^0.2.0",
-		"earcut": "^3.2.4",
+		"earcut": "^3.3.0",
 		"fzstd": "^0.1.1",
 		"geoedit": "^0.4.1",
 		"geopbf": "^2.2.0",
 		"native-bucket": "^1.1.0"
 	},
 	"devDependencies": {
-		"@deck.gl/core": "^9.4.2",
-		"@deck.gl/layers": "^9.4.2",
-		"@deck.gl/mapbox": "^9.4.2",
+		"@deck.gl/core": "^9.4.3",
+		"@deck.gl/layers": "^9.4.3",
+		"@deck.gl/mapbox": "^9.4.3",
 		"quiet-mono": "^1.0.0",
-		"sass": "^1.105.2",
-		"three": "^0.187.0"
+		"sass": "^2.3.0",
+		"three": "^0.188.0"
 	},
 	"scripts": {
 		"build:css": "node scripts/build-css.mjs",

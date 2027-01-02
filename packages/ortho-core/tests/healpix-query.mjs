@@ -137,6 +137,10 @@ for (const mode of [false, true]) {
 	ok(await at(205, -2) === "A", "屋上のすぐ下に当たる視線＝A");
 	ok(await at(0, 2) === "A" && await at(-11, 10) === "B,A", "目が反対側でも、近い方から");
 	ok(await at(80, -2, { base: () => -60 }) === "A" && await at(180, -2, { base: () => -60 }) === "", "足元の低い土地の分だけ立体も下がる");
+	{   // 高さの記録が無い小さな棟（6 m 角）は 3 m の箱で当てる（描く高さと同じ・2027-01-02）：3 m より上を通る視線は当たらない
+		const D = { ...fp("D", 0, 0), geom: { coords: Int32Array.from(toLocal(box(0, 0, 3)).flat().slice(0, 8)), ends: [8] } }; D.props.height = undefined;
+		const src1 = { async nearest() { return { order: N, npix: whole.npix, data: { buildings: { extent: ext, features: [D] } } }; } }, pick = async (n, B) => (await queryHpxTiles({ source: src1, tiles: shown, style, zoom: 17, ll: off(c, 0, n), mPerPx: 0.1, buildings: { layer: "buildings", heightKey: "height", defaultHeight: 10, ...B }, ray: { d: [0, -1], top: 500 } })).length;
+		ok(await pick(8, {}) === 1 && await pick(8, { smallArea: 50, smallHeight: 3 }) === 0 && await pick(4, { smallArea: 50, smallHeight: 3 }) === 1, "小さな棟は 3 m の箱で当てる"); }
 	const flat = { rise: z => drawnHeight(z, 0, 0) }, low = { rise: z => drawnHeight(z, 1, 150) };
 	ok(await at(80, -2, flat) === "" && await at(120, -2, flat) === "C" && await at(5, -2, flat) === "A", "真上（建物は平らに描く）＝道を押してもビルを出さない・足形で当てる");
 	ok(await at(80, -2, low) === "" && await at(80, -2, { rise: z => drawnHeight(z, 1, 50) }) === "A", "引いた画面＝平らに描いている低い棟は足形・立っている棟は立体で");

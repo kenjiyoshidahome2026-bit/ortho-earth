@@ -17,10 +17,10 @@
 		"d3": "^7.9.2",
 		"geopbf": "*",
 		"native-bucket": "*",
-		"sharp": "^0.35.2"
+		"sharp": "^0.35.6"
 	},
 	"devDependencies": {
-		"sass": "^1.105.2",
+		"sass": "^2.3.0",
 		"vite-plugin-wasm": "^3.4.1"
 	}
 }

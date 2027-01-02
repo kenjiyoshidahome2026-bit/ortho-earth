@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { renderDemos, renderStories } from './cards.js';
 import { renderFeatures, renderPages } from './home-html.js';
 import { recipeBlock } from './recipe.js';
-import { buildSitemap } from './sitemap.js';
+import { buildSitemap, TWINS } from './sitemap.js';
 import { buildFacts, fillFacts } from './facts.js';
 import { buildLlmsFull } from './llms-full.js';
 import { buildCompat, refFiles } from './agent-data.js';
@@ -25,12 +25,15 @@ const demosHtml = () => ({
 			.replace('<!--FEATURES-->', renderFeatures(readHome())).replace('<!--PAGES-->', renderPages(readHome()))
 			.replace(/<!--CODE (\d) (\w+)-->/g, (_, n, lang) => recipeBlock(+n, lang))   // Get started のコード＝手順書 start-v3.md の片
 			.replace('__RELEASE_VERSION__', facts().release.version).replace('__RELEASE_DATE__', facts().release.date)
+			.replace('__V3_VERSION__', facts().v3.package.version)
 			.replace('__LANG_CODES__', langs.map(l => l.code).join(' ')).replace('__RTL_CODES__', langs.filter(l => l.rtl).map(l => l.code).join(' '));
 	},
 	// llms.txt の Apps 節も demos.json から（サンプルが増えても目次が古びない）。sitemap.xml も同じ所で（sitemap.js・Issue #308）
 	generateBundle() {
 		this.emitFile({ type: 'asset', fileName: 'sitemap.xml', source: buildSitemap() });
-		const apps = readDemos().demos.map(d => `- [${d.title}](https://www.ortho-earth.com${d.href}): ${d.desc}`).join('\n');
+		// V3 に同じ頁が在る物は V3 の頁を載せる（v3-twins.json＝検索も V3 へ集める・2027-01-02）
+		const appHref = (href) => TWINS[href.replace(/[?#].*$/, '')]?.v3 ?? href;
+		const apps = readDemos().demos.map(d => `- [${d.title}](https://www.ortho-earth.com${appHref(d.href)}): ${d.desc}`).join('\n');
 		// AI エージェント向け（2026-11-11）：今の事実（版・公開日・互換の数）は facts.js が正本から数える＝llms.txt の {{…}}・/facts.json・JSON-LD が同じ数を言う
 		const f = facts();
 		const llms = fillFacts(readFileSync(new URL('./llms.template.txt', import.meta.url), 'utf8').replace('<!--APPS-->', apps), f);
