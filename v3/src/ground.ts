@@ -96,7 +96,7 @@ export async function buildGround(
 		words: over?.words?.((u, v) => dem.at(u, v)),
 		vertices,
 		lines: buildLines(roads, order, npix, dpr, vertices, line),
-		picture: paint(layers, order, npix, dpr, data.plain, paved ? roads : [], line),
+		picture: paint(layers, order, npix, dpr, data.plain, paved ? roads : [], line, pave),
 		photo: photo?.image?.transferToImageBitmap(),
 		over: over?.image ?? undefined,
 		lost: photo?.lost || over?.lost,
@@ -272,10 +272,11 @@ function paint(
 	plain = WATER,
 	roads: (Found<Layer> | undefined)[],
 	skip?: (f: Feature, w: Window) => boolean,
+	/** 絵を CPU で描く（低スペックモード）：Canvas は GPU で描かれ、タイルを作るたびに地図のコマを止める（2027-01-02 Mali-G615 で、寄る場面が 43 → 58 fps） */ soft = false,
 ): ImageBitmap[] {
 	const size = TEX,
 		cv = new OffscreenCanvas(size, size),
-		g = cv.getContext("2d", { alpha: !!roads.length })!;
+		g = cv.getContext("2d", { alpha: !!roads.length, willReadFrequently: soft })!;
 	const side = tileSide(order),
 		z = tileZoom(order, dpr);
 	const each = (name: string, type: number, fn: (f: Feature, w: Window) => void) => {
@@ -348,8 +349,8 @@ function paint(
 	if (!roads.length) return [cv.transferToImageBitmap()];
 
 	// 遠くの道は、この絵の色へ溶ける（shaders.ts の GROUND）
-	const bare = reduced(cv, LITE.pave.bare),
-		half = reduced(cv, 1);
+	const bare = reduced(cv, LITE.pave.bare, soft),
+		half = reduced(cv, 1, soft);
 	const over: [Feature, Window][][] = ROADS.map(() => []),
 		holes: typeof over = ROADS.map(() => []), // 地面の上の短いトンネル
 		under: typeof over = ROADS.map(() => []);
@@ -365,7 +366,7 @@ function paint(
 	/** 道（線で描く物の他＝keepsLine）を、別の絵に描いてから to に重ねる。半分の絵でも描き直す＝道がその段の zoom の太さになり、隣の粗いタイルとそろう */
 	const pave = (to: OffscreenCanvas, level: number): void => {
 		const cv = new OffscreenCanvas(to.width, to.height),
-			g = cv.getContext("2d")!,
+			g = cv.getContext("2d", { willReadFrequently: soft })!,
 			k = 1 / 2 ** level;
 		g.lineCap = g.lineJoin = "round";
 		const draw = (fs: [Feature, Window][], kind: number, edge: boolean, dashed: boolean) => {
@@ -413,10 +414,10 @@ function paint(
 	return [cv, half, bare].map((c) => c.transferToImageBitmap());
 }
 /** 2 の level 乗分の 1 に縮めた写し */
-function reduced(from: OffscreenCanvas, level: number): OffscreenCanvas {
+function reduced(from: OffscreenCanvas, level: number, soft: boolean): OffscreenCanvas {
 	const n = from.width >> level,
 		cv = new OffscreenCanvas(n, n),
-		g = cv.getContext("2d")!;
+		g = cv.getContext("2d", { willReadFrequently: soft })!;
 	g.imageSmoothingQuality = "high";
 	g.drawImage(from, 0, 0, n, n);
 	return cv;
