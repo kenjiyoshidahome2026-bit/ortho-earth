@@ -366,15 +366,21 @@ export function moonGeo(date: Date): Vec3 {
 	return [cl * Math.cos(lon * D2R) * s, cl * Math.sin(lon * D2R) * s, Math.sin(lat * D2R) * s];
 }
 
-/** 月の軌道線：今の月から見た形（AU）。今を真ん中に前後半月＝月の傍は本物の道・切れ目は反対側 */
-export function moonOrbitRel(date: Date, n = 256): Float32Array {
+/** 月の軌道線：今の月から見た形（AU）・閉じた輪。頂点 (n-1)/2 が月そのもの。
+ * 今を真ん中に前後半月の本物の道。ただし月の道は 1 か月では閉じず、両端は反対側で 1 万 km 以上ずれる。
+ * そこで、ひと月ずらした隣の道へ、月の傍では 0、反対側で半々になるように滑らかに寄せる＝位置も向きも継ぎ目なくつながる */
+export function moonOrbitRel(date: Date, n = 257): Float32Array {
 	const out = new Float32Array(n * 3),
 		t0 = date.getTime(),
 		P = 27.321661 * 864e5,
-		o = moonGeo(date);
+		o = moonGeo(date),
+		at = (s: number): Vec3 => moonGeo(new Date(t0 + s * P));
 	for (let i = 0; i < n; i++) {
-		const m = moonGeo(new Date(t0 + (i / (n - 1) - 0.5) * P));
-		for (let k = 0; k < 3; k++) out[i * 3 + k] = m[k] - o[k];
+		const s = i / (n - 1) - 0.5,
+			w = s * s * (3 - 2 * Math.abs(s)),
+			m = at(s),
+			next = at(s > 0 ? s - 1 : s + 1);
+		for (let k = 0; k < 3; k++) out[i * 3 + k] = m[k] + (next[k] - m[k]) * w - o[k];
 	}
 	return out;
 }

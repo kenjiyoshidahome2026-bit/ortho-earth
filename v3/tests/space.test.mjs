@@ -150,6 +150,24 @@ test("月の軌道：輪の内側に居る間は出さず、外へ出たら出�
 		assert.ok(near + e < 1e5, `${near / 1000} km off`);
 	}
 });
+test("軌道の線：どの天体でも、いつの日付でも輪は閉じ、継ぎ目でも折れず、その天体を通る", () => {
+	for (let day = 0; day < 400; day += 10) {
+		const s = new Space();
+		s.place("earth", T + day * 864e5);
+		for (const { id } of ALL) {
+			if (id === "sun") continue;
+			const p = s.line(id).points,
+				pts = Array.from({ length: p.length / 3 }, (_, i) => [p[i * 3], p[i * 3 + 1], p[i * 3 + 2]]),
+				size = Math.max(...pts.map(math.len)),
+				steps = pts.slice(1).map((q, i) => math.sub(q, pts[i])),
+				dirs = steps.filter((v) => math.len(v) > size * 1e-7).map(math.unit);
+			assert.ok(math.len(math.sub(pts.at(-1), pts[0])) < size * 1e-6, `${id}, day ${day}: open`);
+			assert.ok(Math.min(...pts.map(math.len)) < size * 1e-6, `${id}, day ${day}: not through the body`);
+			assert.ok(Math.max(...steps.map(math.len)) < size * 0.02, `${id}, day ${day}: a gap`);
+			dirs.forEach((d, i) => assert.ok(math.dot(d, dirs[(i + 1) % dirs.length]) > Math.cos(0.04), `${id}, day ${day}: bent at ${i}`));
+		}
+	}
+});
 test("星座線：端はどれも恒星の上に在る・88 の名前が日本語で付く", async () => {
 	const { Figures } = await load("space.ts"),
 		json = JSON.parse(readFileSync(new URL("../public/sky/figures.json", import.meta.url), "utf8")),
