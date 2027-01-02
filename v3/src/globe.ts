@@ -2490,8 +2490,10 @@ export class Globe {
 		if (eye.flat) return [-Infinity, Infinity];
 		const { c, r } = t.sphere(),
 			d = len(sub(c, eye.pos)),
-			x = Math.log2(metersPerPixel(0) * eye.focal);
-		return [x - Math.log2(d + r), d > r ? x - Math.log2(d - r) : Infinity];
+			x = Math.log2(metersPerPixel(0) * eye.focal),
+			// 遠くの道を細くする分（shaders.ts の ROAD と同じ式）
+			thin = (z: number): number => (this.lite ? z - LITE.slim * Math.max(0, x - Math.log2(1.3 * eye.dist) - z) : z);
+		return [thin(x - Math.log2(d + r)), d > r ? thin(x - Math.log2(d - r)) : Infinity];
 	}
 	/** 平らな世界地図に宇宙は要らない：開き始めたら天体と軌道を外し、恒星と星座線は開くにつれて消す */
 	private alone(s: Sky, spread: number): Sky {

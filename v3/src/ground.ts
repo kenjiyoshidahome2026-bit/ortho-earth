@@ -9,7 +9,7 @@ import { cover, portals } from "./tunnel.ts";
 import type { Lines } from "./lines.ts";
 import type { Words } from "./sheet.ts";
 import { metersPerPixel } from "./camera.ts";
-import { BARE, BUILDINGS, GREEN, GREENS, LAKES_TO, LAND, LITE, RIVER, RIVERS, ROADS, SATELLITE, TUNNEL, WATER, at } from "./style.ts";
+import { BARE, GREEN, GREENS, LAKES_TO, LAND, LITE, RIVER, RIVERS, ROADS, SATELLITE, TUNNEL, WATER, at } from "./style.ts";
 
 /** 絵の 1 辺（画素）と、格子の分割 */
 export const TEX = 512,
@@ -19,7 +19,7 @@ export const GROUND_STRIDE = 20;
 
 export interface Ground {
 	vertices: ArrayBuffer;
-	picture: ImageBitmap;
+	/** 大きい方から。2 つ目からは、縮めた写しの代わり */ picture: ImageBitmap[];
 	/** 衛星の絵（引いた段だけ・海だけのタイルには無い） */ photo?: ImageBitmap;
 	/** 重ねるデータの絵（透明の上・何も無いタイルには無い） */ over?: ImageBitmap;
 	/** 読めなかった衛星の絵か、重ねるデータが在る＝後で作り直す */ lost?: boolean;
@@ -53,7 +53,7 @@ async function bareGround(data: Data, order: number, npix: number): Promise<Grou
 	return {
 		vertices: mesh(order, npix, heights, dem),
 		lines: null,
-		picture: cv.transferToImageBitmap(),
+		picture: [cv.transferToImageBitmap()],
 		slope: slopeOf(dem, order, npix),
 		heights,
 		min,
@@ -91,12 +91,15 @@ export async function buildGround(
 		roads = [layers.get("roads"), layers.get("lines"), layers.get("aerialways")],
 		paved = pave && !over?.image && tileZoom(order, dpr) >= LITE.pave.from; // 重ねるデータの絵は地面の絵の上＝道を隠さないよう、線のまま
 	// 線のまま残す物
-	const line = paved ? keepsLine(tileZoom(order, dpr), (w, f) => depths(f, w, order, npix, (u, v) => dem.at(u, v))) : undefined;
+	const line = paved ? keepsLine((w, f) => depths(f, w, order, npix, (u, v) => dem.at(u, v))) : undefined;
 	return {
 		words: over?.words?.((u, v) => dem.at(u, v)),
 		vertices,
 		lines: buildLines(roads, order, npix, dpr, vertices, line),
-		picture: paint(layers, order, npix, dpr, data.plain, paved ? roads : [], line),
+		// 縮めた絵も初めの段は描き直す＝道がその段の zoom の太さになり、隣の粗いタイルとそろう（縮めるだけだと、段の境で太さが倍に変わる）
+		picture: Array.from({ length: paved ? LITE.pave.levels : 1 }, (_, l) =>
+			paint(layers, order, npix, dpr, data.plain, paved ? roads : [], line, l),
+		),
 		photo: photo?.image?.transferToImageBitmap(),
 		over: over?.image ?? undefined,
 		lost: photo?.lost || over?.lost,
@@ -244,13 +247,11 @@ export const tileZoom = (order: number, dpr: number): number => Math.log2(meters
 /** 衛星の絵を見せる zoom に出る段か（傾けた時の手前の分も見込む） */
 export const hasPhoto = (order: number, dpr: number): boolean => tileZoom(order - 1, dpr) < SATELLITE.fade[1] + 0.35;
 
-/** 道を絵に描き込むタイル（目安の zoom が z）で、線のまま残す物：深いトンネル（傾けると山の中で消える）と、建物の足形に重なる鉄道と幹線道路（絵は足形に隠れる。細い道は重ならない） */
+/** 道を絵に描き込むタイルで、線のまま残す物：広い道と鉄道（絵にすると、粗いタイルに替わる所で急に太くなり、建物の足形にも隠れる）と、深いトンネル（傾けると山の中で消える） */
 export const keepsLine =
-	(z: number, depth: (w: Window, f: Feature) => number) =>
+	(depth: (w: Window, f: Feature) => number) =>
 	(f: Feature, w: Window): boolean =>
-		f.props.is_tunnel
-			? !!f.props.tun && depth(w, f) > LITE.pave.deep
-			: z >= BUILDINGS.feet - 1 && LITE.pave.above.includes(f.props.kind);
+		f.props.is_tunnel ? !!f.props.tun && depth(w, f) > LITE.pave.deep : !LITE.pave.kinds.includes(f.props.kind);
 /** トンネルの、このタイルの中で一番深い所（m）。w は格子（GRID）の目盛り */
 function depths(f: Feature, w: Window, order: number, npix: number, ground: (u: number, v: number) => number): number {
 	const q = portals(f.props.tun),
@@ -274,20 +275,22 @@ function paint(
 	plain = WATER,
 	roads: (Found<Layer> | undefined)[],
 	line?: (f: Feature, w: Window) => boolean,
+	/** 縮めた段（1 つごとに半分） */ level = 0,
 ): ImageBitmap {
-	const cv = new OffscreenCanvas(TEX, TEX),
+	const size = TEX >> level,
+		cv = new OffscreenCanvas(size, size),
 		g = cv.getContext("2d", { alpha: !!roads.length })!;
 	const side = tileSide(order),
-		z = tileZoom(order, dpr);
+		z = tileZoom(order, dpr) - level;
 	const each = (name: string, type: number, fn: (f: Feature, w: Window) => void) => {
 		const l = layers.get(name);
 		if (!l) return;
-		const w = windowOf(order, npix, l.order, TEX);
+		const w = windowOf(order, npix, l.order, size);
 		for (const f of l.data.features) if (f.type === type && inside(f, w)) fn(f, w);
 	};
 	// 海 → 陸 → 緑 → 水（道は lines.ts。標高の色と陰影は描く時に掛ける＝段の違うタイルの間に色の境が出ない）
 	g.fillStyle = plain;
-	g.fillRect(0, 0, TEX, TEX);
+	g.fillRect(0, 0, size, size);
 	g.save();
 	g.beginPath();
 	each("earth", 2, (f, w) => {
@@ -306,7 +309,7 @@ function paint(
 	g.clip("evenodd");
 	each("landuse", 2, (f, w) => {
 		trace(g, f, w);
-		g.globalAlpha = f.props.kind === "forest" ? 1 : GREENS.small[Math.min(2, Math.max(0, order - GREENS.smallOrder))];
+		g.globalAlpha = f.props.kind === "forest" ? 1 : GREENS.small[Math.min(2, Math.max(0, order - level - GREENS.smallOrder))];
 		g.fillStyle = GREEN[f.props.kind] ?? GREEN.grass;
 		g.fill("evenodd");
 	});
@@ -352,7 +355,7 @@ function paint(
 		under: typeof over = ROADS.map(() => []);
 	for (const l of roads) {
 		if (!l) continue;
-		const w = windowOf(order, npix, l.order, TEX),
+		const w = windowOf(order, npix, l.order, size),
 			grid = windowOf(order, npix, l.order, GRID);
 		for (const f of l.data.features) {
 			if (f.type !== 1 || !inside(f, w) || z < (+f.props.minzoom || 0) - 1.2 || line?.(f, grid)) continue;

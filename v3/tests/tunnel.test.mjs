@@ -91,15 +91,12 @@ test("地中のトンネルの名前は、前後の道と分けて、トンネ�
 	assert.ok(out[1].deep > 300);
 	assert.ok(len(sub([...out[1].line.subarray(3, 6)], ecef(...at(0.5, 0.5), HILL(0.2, 0.5)))) < 2);
 });
-test("道を地面の絵に描き込む時（低スペックモード）に線で残すのは、深いトンネルと、足形の出る段の鉄道と広い道だけ", () => {
-	const keeps = (z, depth, props) => keepsLine(z, () => depth)({ props });
-	assert.equal(keeps(14, 0, { kind: "rail" }), false);
-	assert.equal(keeps(16, 0, { kind: "rail" }), true);
-	assert.equal(keeps(16, 0, { kind: "highway" }), true);
-	assert.equal(keeps(16, 0, { kind: "major_road" }), true);
-	assert.equal(keeps(16, 0, { kind: "minor_road" }), false);
-	assert.equal(keeps(16, 20, { kind: "rail", is_tunnel: true, tun: "8,46,1" }), false);
-	assert.equal(keeps(14, 300, { kind: "rail", is_tunnel: true, tun: "8,46,1" }), true);
+test("道を地面の絵に描き込む時（低スペックモード）に線で残すのは、広い道と鉄道と、深いトンネル", () => {
+	const keeps = (depth, props) => keepsLine(() => depth)({ props });
+	for (const kind of ["rail", "major_road", "highway"]) assert.equal(keeps(0, { kind }), true);
+	for (const kind of ["minor_road", "path"]) assert.equal(keeps(0, { kind }), false);
+	assert.equal(keeps(20, { kind: "rail", is_tunnel: true, tun: "8,46,1" }), false);
+	assert.equal(keeps(300, { kind: "rail", is_tunnel: true, tun: "8,46,1" }), true);
 	const f = line({}, 0.1, 0.5, 0.9, 0.5);
 	assert.ok(build(f, () => true).s.length > 0);
 	assert.equal(build(f, () => false).s.length, 0);

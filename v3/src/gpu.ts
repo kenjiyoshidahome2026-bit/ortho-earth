@@ -847,11 +847,11 @@ export class Gpu {
 			usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
 		});
 	}
-	/** 縮めた写しを下の段へ順に作る */
-	private shrink(enc: GPUCommandEncoder, tex: GPUTexture): void {
+	/** 縮めた写しを下の段へ順に作る。from＝もう中身の在る段の数 */
+	private shrink(enc: GPUCommandEncoder, tex: GPUTexture, from = 1): void {
 		const pipe = this.mips[tex.format as keyof typeof this.mips],
 			layout = pipe.getBindGroupLayout(0);
-		for (let i = 1; i < tex.mipLevelCount; i++) {
+		for (let i = from; i < tex.mipLevelCount; i++) {
 			const p = enc.beginRenderPass({
 				colorAttachments: [{ view: tex.createView({ baseMipLevel: i, mipLevelCount: 1 }), loadOp: "clear", storeOp: "store" }],
 			});
@@ -1136,8 +1136,10 @@ export class Gpu {
 		const enc = device.createCommandEncoder();
 		const tex = this.texture("rgba8unorm", TEX),
 			slope = this.texture("rg16float", g.slope.size);
-		device.queue.copyExternalImageToTexture({ source: g.picture }, { texture: tex }, [TEX, TEX]);
-		g.picture.close();
+		g.picture.forEach((source, mipLevel) => {
+			device.queue.copyExternalImageToTexture({ source }, { texture: tex, mipLevel }, [source.width, source.height]);
+			source.close();
+		});
 		const photo = g.photo ? this.texture("rgba8unorm", TEX) : null;
 		if (photo) {
 			device.queue.copyExternalImageToTexture({ source: g.photo! }, { texture: photo, premultipliedAlpha: true }, [TEX, TEX]);
@@ -1154,7 +1156,7 @@ export class Gpu {
 			g.slope.size,
 			g.slope.size,
 		]);
-		this.shrink(enc, tex);
+		this.shrink(enc, tex, g.picture.length);
 		this.shrink(enc, slope);
 		device.queue.submit([enc.finish()]);
 		const lines = g.lines && {
@@ -1370,7 +1372,7 @@ export class Gpu {
 				+(s.ahead && this.depthFormat !== "depth24plus-stencil8"),
 				s.windowsLit,
 				+!(s.lite || s.small),
-				0,
+				s.lite ? LITE.slim : 0,
 			]),
 		);
 	}
