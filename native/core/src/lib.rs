@@ -203,7 +203,7 @@ impl Globe {
         let dir = eye.ray(x, y);
         let land = pick::land(&eye, dir, |lon, lat| self.tiles.height_at(lon, lat));
         let view = self.camera.view;
-        let town = self.towns.as_ref().filter(|_| view.zoom >= buildings::FROM).map(|t| (t.order(), Rule { raise: t.raised().max(1.0), ..Rule::new(&eye, view.zoom, view.pitch, self.small) }));
+        let town = self.towns.as_ref().filter(|_| view.zoom >= buildings::FROM).map(|t| (t.order(), t.same(Rule::new(&eye, view.zoom, view.pitch, self.small))));
         // 指の太さの分、12 目盛りまで離れていても当たり
         let laid = land.and_then(|(d, p)| {
             let (lon, lat, _) = math::to_lon_lat(p);
@@ -316,7 +316,7 @@ impl Globe {
                 When::At(t) => t,
             });
             let up = math::frame_at(lon, lat).u;
-            sun::Light { dir, shade: sun::strength(dir, up), windows: sun::windows(dir, up), lamps: 1.0 - math::smoothstep(style::style().night.lamps[0], style::style().night.lamps[1], zoom) }
+            sun::Light { dir, shade: sun::strength(dir, up), windows: sun::windows(dir, up), lamps: 1.0 - math::smoothstep(style::style().night.lamps[0], style::style().night.lamps[1], zoom), tones: (zoom >= sun::Tones::FROM).then(|| sun::Tones::new(math::dot(dir, up))) }
         });
         let shining = self.gpu.shine(light, &self.arrived);
         if let Some(l) = &mut self.labels {
@@ -389,7 +389,7 @@ impl Globe {
     }
     /// 建物の様子
     pub fn town_stats(&self) -> buildings::Stats {
-        self.towns.as_ref().map(|t| buildings::Stats { small: t.raised() * self.small as f32, ..t.stats.clone() }).unwrap_or_default()
+        self.towns.as_ref().map(|t| buildings::Stats { small: t.same(Rule::new(&self.camera.eye(), self.camera.view.zoom, self.camera.view.pitch, self.small)).raise * self.small as f32, ..t.stats.clone() }).unwrap_or_default()
     }
     pub fn label_stats(&self) -> labels::Stats {
         self.labels.as_ref().map(|l| l.stats.clone()).unwrap_or_default()

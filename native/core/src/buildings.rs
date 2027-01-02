@@ -255,8 +255,18 @@ pub struct Rule {
     /// 描く数が多すぎる時に per へ掛ける倍率と、全部掛かり始める距離（m）。手前ほど掛けない＝近くの棟（駅の屋根など）を残し、遠くから省く
     pub raise: f32,
     pub full: f32,
+    /// それでも多すぎる時に、近い棟にも掛ける倍率
+    pub base: f32,
 }
+/// 遠くだけの倍率はここまで。これより上げると、高い塔しか残らない＝先に近くの低い棟を省く（BASE 倍まで）。それでも多ければ、上限を OVER 倍まで超えてよい
+const FAR: f32 = 5.0;
+const BASE: f32 = 3.0;
+const OVER: f32 = 1.25;
 impl Rule {
+    /// 省く強さ 1 つ（1〜RAISE）から、遠くと近くの倍率を決める
+    fn cut(self, k: f32) -> Rule {
+        Rule { raise: k.min(FAR).max(k / BASE), base: (k / FAR).clamp(1.0, BASE), ..self }
+    }
     /// small＝この高さ（画面の目盛り px）に満たない棟は描かない
     pub fn new(eye: &Eye, zoom: f64, pitch: f64, small: f64) -> Rule {
         let usual = 150.0 * ((16.6 - zoom) / 1.6).clamp(0.0, 1.0).powf(1.12);
@@ -266,11 +276,12 @@ impl Rule {
             plain: (usual * (1.0 - smoothstep(20.0, 45.0, pitch))) as f32,
             raise: 1.0,
             full: (eye.dist * 2.2) as f32,
+            base: 1.0,
         }
     }
     pub fn least(&self, d: f32) -> f32 {
         let t = ((d / self.range - 0.7) / 0.3).clamp(0.0, 1.0);
-        let raise = (self.raise * (d / self.full).min(1.0).powi(2)).max(1.0);
+        let raise = (self.raise * (d / self.full).min(1.0).powi(2)).max(self.base);
         (self.per * raise * d).max(self.plain) / (1.0 - t * t * (3.0 - 2.0 * t)).max(1e-3)
     }
 }
@@ -363,6 +374,10 @@ impl Towns {
     pub fn raised(&self) -> f32 {
         self.raise
     }
+    /// 今描いている物と同じ決まり
+    pub fn same(&self, rule: Rule) -> Rule {
+        rule.cut(self.raise.max(1.0))
+    }
     pub fn mesh(&self, id: Id) -> &TownMesh {
         self.kept[&id].mesh.as_ref().unwrap()
     }
@@ -371,7 +386,7 @@ impl Towns {
     pub fn cast(&self, reach: &Reach, patch: &Patch, eye: &Eye, rule: &Rule, least: f32) -> (Vec<Lot>, u64) {
         let now = Instant::now();
         // 低い棟を省く強さは、少しずつ動く間は同じと見る
-        let mut sign = (rule.raise.ln() * 4.0).round() as u64;
+        let mut sign = (self.raise.max(1.0).ln() * 4.0).round() as u64;
         let mut lots = vec![];
         let side = tile_side(self.order) + 300.0;
         for (&id, k) in &self.kept {
@@ -486,22 +501,29 @@ impl Towns {
             seen.push((id, m.chunks.iter().filter_map(near).collect()));
         }
         let count = |c: &Chunk, d: f32, rule: &Rule| c.count(0.7 * rule.least(d));
+        let plain = *rule;
         let total = |k: f32| {
-            let r = Rule { raise: k, ..*rule };
+            let r = plain.cut(k);
             seen.iter().flat_map(|s| &s.1).map(|(c, d)| count(c, *d, &r) as u64 / 3).sum::<u64>()
         };
         let (mut lo, mut hi) = (1.0f32, RAISE);
-        if total(lo) <= self.most as u64 {
+        let mut most = self.most as u64;
+        if total(lo) <= most {
             hi = lo;
+        } else if total(FAR * BASE) > most {
+            (lo, most) = (FAR * BASE, (most as f32 * OVER) as u64);
+            if total(lo) <= most {
+                hi = lo;
+            }
         }
         while hi / lo > 1.03 {
             let k = (lo * hi).sqrt();
-            if total(k) > self.most as u64 { lo = k } else { hi = k }
+            if total(k) > most { lo = k } else { hi = k }
         }
         // 急に現れたり消えたりしないよう、ゆっくり合わせる
         self.raise = if self.raise == 0.0 { hi } else { self.raise + (hi - self.raise) * 0.12 };
         growing |= (hi / self.raise - 1.0).abs() > 0.04;
-        rule.raise = self.raise;
+        *rule = plain.cut(self.raise);
         for (id, chunks) in &seen {
             let (id, k) = (*id, &self.kept[id]);
             let mut runs: Vec<[u32; 2]> = vec![];

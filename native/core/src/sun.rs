@@ -35,6 +35,36 @@ pub struct Light {
     pub windows: f64,
     /// 引いた地球の街の灯の濃さ
     pub lamps: f64,
+    /// 街へ寄っている時の光の色
+    pub tones: Option<Tones>,
+}
+/// 太陽の高さで決まる光の色：[空気・日陰・日なた]（v3/src/shaders.ts の air・shadeTone・beamTone と同じ式）
+#[derive(Clone, Copy, Debug)]
+pub struct Tones(pub [[f64; 3]; 3]);
+impl Tones {
+    /// この zoom から、画面の中の太陽の高さを同じと見る（画面の端でも差は 0.3 度まで）
+    pub const FROM: f64 = 11.0;
+    /// s＝太陽の高さの sin
+    pub fn new(s: f64) -> Tones {
+        let t = s.max(-0.25) / (s.max(-0.25).powi(2) + 0.0144).sqrt();
+        let day = [0, 1, 2].map(|i| {
+            [[-8.5925, -7.7539, -7.3961], [1.6792, 2.1542, 2.4164], [0.0377, -0.3875, -0.5411], [3.8101, 3.5722, 2.9736], [-5.0625, -4.9746, -4.7765]]
+                .iter()
+                .fold([7.5744, 6.8098, 6.7192][i], |a: f64, k| a * t + k[i])
+                .exp()
+        });
+        let q = s.clamp(0.0, 1.0);
+        let thick = 1.0 / (q + 0.50572 * (q.asin().to_degrees() + 6.07995).powf(-1.6364));
+        let beam = [0, 1, 2].map(|i| (-[0.0650, 0.1000, 0.2000][i] * thick - [0.0370, 0.0270, 0.0030][i] / (q * q + 0.007802f64).sqrt()).exp());
+        Tones([
+            [0, 1, 2].map(|i| (1.0 + (0.12 / day[i]).powi(2)).powf(-0.2)),
+            [0, 1, 2].map(|i| {
+                let k = [0.0058, 0.0066, 0.0078][i] + [0.0232, 0.0370, 0.0750][i] * q / (q + [0.1370, 0.1370, 0.2200][i]);
+                (k / (k + q * beam[i])).powf(0.14)
+            }),
+            [0, 1, 2].map(|i| (beam[i] / (day[i] * [1.8497, 1.8176, 1.6676][i])).powf(0.55)),
+        ])
+    }
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Patch {

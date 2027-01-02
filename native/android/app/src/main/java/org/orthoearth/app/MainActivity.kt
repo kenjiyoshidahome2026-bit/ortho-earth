@@ -87,12 +87,12 @@ class MainActivity : Activity() {
 		}
 		setContentView(box)
 		globe.onError = { e -> runOnUiThread { words.text = "止まりました：${e.message}" } }
+		intent.getStringExtra("sun")?.let { globe.sunlight(true, it.toLongOrNull()?.times(1000)) }
 		if (bench || still || web) Log.i("ortho-bench", "tune $tune")
 		if (web) web() else if (still) still() else if (bench) bench() else {
 			watch()
 			walk(box)
 			if (intent.getBooleanExtra("walk", false)) pretend(start)
-			intent.getStringExtra("sun")?.let { globe.sunlight(true, it.toLongOrNull()?.times(1000)) }
 			intent.getStringExtra("lay")?.let { if (it == "demo") globe.layers.put("見本", demo(start).toByteArray(), DEMO) else globe.layers.put(File(it).name, File(it)) }
 		}
 	}

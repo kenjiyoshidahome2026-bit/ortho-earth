@@ -392,7 +392,7 @@ const OFF: [&str; 10] = [
     "F.light.w", "F.chart.w", "F.home.w", "F.skin[0].w", "F.skin[1].w", "F.over.x", "F.more.w", "F.grow.w", "F.veil.z", "F.space.x",
 ];
 /// 答えが変わらない（か、8 bit の色に出ない）所では、重い計算の前に帰る。[元の文, 替える文]
-const EARLY: [[&str; 2]; 5] = [
+const EARLY: [[&str; 2]; 7] = [
     // 近い地面に霞は無い＝空の色を求めない
     [
         "	return mix(c, sky(normalize(p)), F.tone.w * smoothstep(0.25, 1.0, dist / F.fwd.w));",
@@ -404,6 +404,15 @@ const EARLY: [[&str; 2]; 5] = [
     ["	let wet = mix(vec3f(1.0), sea(min(h, 0.0)), mix(1.000, 0.000, clamp((z - 5.0) / 3.0, 0.0, 1.0)));", "	var wet = vec3f(1.0); if (z < 8.0) { wet = mix(wet, sea(min(h, 0.0)), 1.0 - clamp((z - 5.0) / 3.0, 0.0, 1.0)); }"],
     ["	let dry = mix(vec3f(1.0), mix(land(h), landNear(h), smoothstep(5.5, 7, z)), mix(0.550, 0.000, clamp((z - 11.0) / 2.0, 0.0, 1.0)));", "	var dry = vec3f(1.0); if (z < 13.0) { dry = landNear(h); if (z < 7.0) { dry = mix(land(h), dry, smoothstep(5.5, 7.0, z)); } dry = mix(vec3f(1.0), dry, mix(0.550, 0.000, clamp((z - 11.0) / 2.0, 0.0, 1.0))); }"],
     ["textureSample(over, smp, v.uv) * 0.0", "vec4f(0.0)"],
+    // 衛星の絵だけの所では、地図の色を求めない。絵が写っている所では、まわりの色も、引いた地球の絵も読まない
+    ["else { c = tint(raw, v.h, z, slope); }", "else if (sat < 1.0) { c = tint(raw, v.h, z, slope); }"],
+    ["	let ice = smoothstep(", "	let seen = smoothstep(0.02, 0.5, s.a) * smoothstep(0.008, 0.02, max(s.r, max(s.g, s.b)));\n	if (seen >= 1.0 && water <= 0.0) { return shade(s.rgb / max(s.a, 1e-3), g); }\n	if (water >= 1.0 && h <= 0.0) { return deep; }\n	let ice = smoothstep("],
+];
+/// 街へ寄った画面の中では、太陽の高さはどこも同じ＝光の色は 1 度だけ求めて（sun.rs の Tones）、画素ごとには計算しない
+const CALM: [[&str; 2]; 3] = [
+    ["fn air(s: f32) -> vec3f { ", "fn air(s: f32) -> vec3f { if (F.ridgeX.w > 0.5) { return F.ridgeX.xyz; } "],
+    ["fn shadeTone(s: f32) -> vec3f { ", "fn shadeTone(s: f32) -> vec3f { if (F.ridgeX.w > 0.5) { return F.ridgeY.xyz; } "],
+    ["fn beamTone(s: f32) -> vec3f { ", "fn beamTone(s: f32) -> vec3f { if (F.ridgeX.w > 0.5) { return F.ridgeU.xyz; } "],
 ];
 /// 重ねるデータを見せるシェーダーの印
 const LAID: &str = "\n// laid\n@group(1) @binding(5) var plain: sampler;\n";
@@ -472,6 +481,7 @@ impl Maker {
                 code = code.replace("F.grow.w", "F.grow.a"); // 同じ値の別の呼び名＝lean に消されない
             }
             if code.contains(SUNNY) {
+                code = CALM.iter().fold(code, |c, [a, b]| c.replace(a, b));
                 code = code.replace("F.light.w", "1.0").replace("F.more.w", "F.more.a");
             }
             code = lean(&code);
@@ -902,7 +912,7 @@ impl Gpu {
             self.queue.write_buffer(&self.marks, 0, bytemuck::cast_slice(marks));
         }
         let (rule, towns) = towns;
-        self.queue.write_buffer(&self.rule, 0, bytemuck::cast_slice(&[rule.per, rule.range, rule.plain, UNIT as f32, rule.raise, rule.full, 0.0, 0.0]));
+        self.queue.write_buffer(&self.rule, 0, bytemuck::cast_slice(&[rule.per, rule.range, rule.plain, UNIT as f32, rule.raise, rule.full, rule.base, 0.0]));
         // 影の絵に描く棟は、画面に描く棟の後ろに並べる
         let off: Vec<[f32; 8]> = towns
             .iter()
@@ -1182,7 +1192,12 @@ fn uniforms(eye: &Eye, clearance: f64, green: f64, thin: f64, satellite: f64, li
     }
     v.extend([0.0; 11]); // skin 0〜2
     v.extend([1.0, 0.42, 0.302, 0.18, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, on]);
-    v.extend([0.0; 16]); // ridge
+    // 山の影の格子の席を、光の色に使う（この芯に山の影はまだ無い）
+    match light.and_then(|l| l.tones) {
+        Some(t) => t.0.iter().for_each(|c| v.extend([c[0], c[1], c[2], 1.0])),
+        None => v.extend([0.0; 12]),
+    }
+    v.extend([0.0; 4]); // ridge
     v.extend([0.0, light.map_or(0.0, |l| l.windows), 0.0, thin]); // over
     debug_assert_eq!(v.len(), 148);
     v.into_iter().map(|x| x as f32).collect()
@@ -1207,6 +1222,9 @@ mod tests {
         });
         for [a, _] in EARLY {
             assert_eq!(cut.matches(a).count(), 1, "{a}");
+        }
+        for [a, _] in CALM {
+            assert_eq!(include_str!("../shaders/common.wgsl").matches(a).count(), 1, "{a}");
         }
     }
 }

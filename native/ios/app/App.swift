@@ -68,6 +68,7 @@ final class Main: UIViewController, UIDocumentPickerDelegate {
 		}
 		globe.onError = { [words] e in DispatchQueue.main.async { words.text = "止まりました：\(e)" } }
 		UIApplication.shared.isIdleTimerDisabled = true
+		if let at = args.string(forKey: "sun") { globe.sunlight(true, at: Double(at).map { Date(timeIntervalSince1970: $0) }) }
 		if let plan {
 			print("ortho-bench tune \(t)")
 			bench = Bench(globe, plan) { [words] line in DispatchQueue.main.async { words.text = (words.text ?? "") + line + "\n" } }
@@ -75,7 +76,6 @@ final class Main: UIViewController, UIDocumentPickerDelegate {
 			watch()
 			walk()
 			if args.bool(forKey: "walk") { pretend(start) }
-			if let t = args.string(forKey: "sun") { globe.sunlight(true, at: Double(t).map { Date(timeIntervalSince1970: $0) }) }
 			if args.string(forKey: "lay") == "demo" {
 				var look = GlobeLayerStyle()
 				(look.by, look.colors, look.width, look.radius) = ("kind", ["区域": "#1e88e5", "道順": "#8e24aa", "点": "#00897b"], 3, 6)
