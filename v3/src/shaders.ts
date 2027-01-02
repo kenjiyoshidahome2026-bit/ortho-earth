@@ -250,7 +250,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 	/*MELT*/
 	 let ink = textureSample(picture, smp, v.uv); var raw = ink.rgb; let z = F.more.x - log2(away(v.p));
 	// 絵に描き込んだ細い道（透け具合が印。ground.ts）は、傾けた画面の遠くで、まわりの色へ溶かす
-	if (F.over.w > 0.0) { raw = mix(raw, textureSampleBias(picture, smp, v.uv, 5.0).rgb, clamp((1.0 - ink.a) * 8.0, 0.0, 1.0) * smoothstep(1.25, 1.9, length(v.p) / F.chart.z)); }
+	if (F.over.w > 0.0) { raw = mix(raw, textureSampleBias(picture, smp, v.uv, 5.0).rgb, clamp((1.0 - ink.a) * 8.0, 0.0, 1.0) * smoothstep(1.4, 2.0, length(v.p) / F.chart.z)); }
 	if (F.home.w > 0.5) {   // 地球の他：太陽光なら本当の太陽の明暗と、その向きの陰影。切れば北西からの一様な光
 		let up = normalize(v.p + F.home.xyz); let east = normalize(cross(vec3f(0.0, 0.0, 1.0), up)); let north = cross(up, east);
 		let on = F.light.w > 0.5; let s = F.light.xyz; let side = vec2f(dot(s, east), dot(s, north)); let high = clamp(asin(clamp(dot(s, up), -1.0, 1.0)), 0.0873, 1.0472);   // 陰影の太陽は高さ 5〜60 度に留める
@@ -298,35 +298,36 @@ export const ROAD =
 	/* wgsl */ `
 struct Kind { id: vec4u, /** w＝1 なら、この色で（配色テーマ） */ color: vec4f };
 @group(1) @binding(0) var<uniform> KIND: Kind;   // id.x＝道の種類・y＝縁なら 1
-struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p: vec3f, @location(2) @interpolate(flat) size: vec2f, @location(3) @interpolate(flat) run: vec4f, @location(4) lon: f32 };
+struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p: vec3f, @location(2) @interpolate(flat) size: vec2f, @location(3) @interpolate(flat) run: vec4f, @location(4) lon: f32, @location(6) fade: f32 };
 fn bore(up: vec3f) -> f32 { return smoothstep(${TUNNEL.steep[0].toFixed(2)}, ${TUNNEL.steep[1].toFixed(2)}, -dot(F.fwd.xyz, up)); }   // 地中のトンネルの濃さ（tunnel.ts の boreFade）
-@vertex fn vs(@builtin(vertex_index) i: u32, @location(0) a0: vec3f, @location(1) b0: vec3f, @location(2) run: vec4f, @location(3) offset: vec4f, @location(4) up0: vec3f) -> V {
-	let K = KIND.id; let ca = chart(a0 + offset.xyz, offset.xyz, offset.w > 2.0); let cb = chart(b0 + offset.xyz, offset.xyz, offset.w > 2.0); let a = ca.xyz; let b = cb.xyz; let up = normalize(mix(up0, -F.fwd.xyz, F.chart.w)); let ab = b - a; let len = max(length(ab), 1e-4); let dir = ab / len; let side = normalize(cross(up, dir));
+@vertex fn vs(@builtin(vertex_index) i: u32, @location(0) a0: vec3f, @location(1) b0: vec3f, @location(2) run: vec4f, @location(3) offset: vec4f, @location(4) up0: vec4f) -> V {   // up0.w＝0 なら、手前の道は地面の絵に描き込んである（ネイティブの芯）
+	let K = KIND.id; let ca = chart(a0 + offset.xyz, offset.xyz, offset.w > 2.0); let cb = chart(b0 + offset.xyz, offset.xyz, offset.w > 2.0); let a = ca.xyz; let b = cb.xyz; let up = normalize(mix(up0.xyz, -F.fwd.xyz, F.chart.w)); let ab = b - a; let len = max(length(ab), 1e-4); let dir = ab / len; let side = normalize(cross(up, dir));
 	let q = vec2f(f32(i & 1u), f32(i >> 1u)); let end = select(a, b, q.x > 0.5);
 	let far = away(end); let z = F.more.x - log2(far) - F.over.w * log2(max(far / (1.3 * F.chart.z), 1.0)); let px = far / F.more.y;   // px＝この場所の 1 画素（CSS）の m
 	var w = width(K.x, z) * smoothstep(begin(K.x, z) - soft(K.x, z), begin(K.x, z), z) * (1.0 - smoothstep(ends(K.x, z), ends(K.x, z) + 1.0, z));
 	if (K.y == 1u) { w = select(0.0, (w + extra(K.x, z)) * smoothstep(edged(K.x, z), edged(K.x, z) + 0.5, z), run.y < 0.5); }
 	if (run.y > 0.5 && z < ${TUNNEL.from}.0) { w = 0.0; }
 	let sunk = run.y >= 2.0; let clear = select(1.0, bore(up), sunk); if (clear <= 0.0) { w = 0.0; }
-	let hw = w * 0.5 * px; let flatness = max(abs(dot(normalize(end), up)), 0.08); let pad = hw + 1.0 * px / flatness;
+	let flatness = max(abs(dot(normalize(end), up)), 0.08); let off = far / F.chart.z;   // off＝注視点までの何倍の遠さか
+	var fade = mix(smoothstep(1.1, 1.45, off), 1.0, up0.w);
+	// 傾けた画面の遠く：横へ走る線だけが薄くなり、奥へ向かう部分が切れ端に見える＝奥行きで縮んだ太さで、向きに関係なく同じだけ薄くして消す
+	if (F.over.w > 0.0 && F.chart.w <= 0.0) { fade *= mix(1.0, smoothstep(0.05, 0.45, w * flatness), smoothstep(1.3, 2.0, off)); }
+	if (fade <= 0.004) { w = 0.0; }
+	let hw = w * 0.5 * px; let pad = hw + 1.0 * px / flatness;
 	let across = (q.y * 2.0 - 1.0) * pad; let turn = select(run.z, run.w, q.x > 0.5); let sign = q.x * 2.0 - 1.0;
 	let out = select(-sign * turn * across, sign * pad, turn >= ${ROUND}.0);   // 端：丸いなら余らせ、継ぎ目なら斜めに突き合わせる
 	let p = end + dir * out + side * across;
 	var pos = F.clip * vec4f(p, 1.0); pos.z *= 1.0015 * sink();   // 少しだけ手前へ＝斜面で帯の端が地面に潜らない
 	if (sunk) { pos.z /= 1.0 - min(((run.y - 2.0) * 2.0 + 3.0) / far, 0.9); }   // 地中：上に載る地面だけを透かす＝その上の建物には隠れる
 	if (w <= 0.01) { pos = vec4f(2.0, 2.0, 2.0, 1.0); }
-	return V(pos, vec2f(q.x * len + out, across), select(p, mix(a0, b0, q.x) + offset.xyz, F.chart.w > 0.0), vec2f(hw, len), vec4f(run.x, select(run.y, 2.0 + clear, sunk), run.zw), mix(ca.w, cb.w, q.x));   // 昼夜は、地球の上の場所で決まる
+	return V(pos, vec2f(q.x * len + out, across), select(p, mix(a0, b0, q.x) + offset.xyz, F.chart.w > 0.0), vec2f(hw, len), vec4f(run.x, select(run.y, 2.0 + clear, sunk), run.zw), mix(ca.w, cb.w, q.x), fade);   // 昼夜は、地球の上の場所で決まる
 }
 @fragment fn fs(v: V) -> @location(0) vec4f {
 	let ux = vec2f(dpdx(v.uv.x), dpdy(v.uv.x)); let vx = vec2f(dpdx(v.uv.y), dpdy(v.uv.y));
 	let q = vec2f(select(0.0, min(v.uv.x, 0.0), v.run.z >= ${ROUND}.0) + select(0.0, max(v.uv.x - v.size.y, 0.0), v.run.w >= ${ROUND}.0), v.uv.y); let d = length(q);
 	let g = select(vec2f(0.0, 1.0), q / d, d > 1e-6); let step = max(length(ux * g.x + vx * g.y), 1e-6);   // 縁の向きに 1 画素（端末）進むと何 m か
 	var cover = clamp(0.5 - (d - v.size.x) / step, 0.0, 1.0) * min(1.0, 2.0 * v.size.x / max(length(vx), 1e-6));
-	// 傾けた画面の遠く：横へ走る線だけが薄くなり、奥へ向かう部分が切れ端に見える＝奥行きで縮んだ太さで、向きに関係なく同じだけ薄くして消す
-	if (F.over.w > 0.0 && F.chart.w <= 0.0) {
-		let far = length(v.p); let thick = 2.0 * v.size.x * abs(dot(v.p / far, normalize(v.p + F.home.xyz))) * F.more.y / far;
-		cover *= mix(1.0, smoothstep(0.05, 0.45, thick), smoothstep(1.3, 2.0, far / F.chart.z));
-	}
+	cover *= v.fade;
 	let K = KIND.id; var c = mix(select(fill(K.x, 0.0), edge(K.x, 0.0), K.y == 1u), KIND.color.rgb, KIND.color.w);
 	if (v.run.y > 0.5) {   // トンネル＝薄い点線
 		let period = ${(TUNNEL.on + TUNNEL.off).toFixed(2)} * 2.0 * v.size.x; let t = abs(fract((v.run.x + clamp(v.uv.x, 0.0, v.size.y)) / period) - 0.5) * period;
