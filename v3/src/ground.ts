@@ -251,7 +251,7 @@ export const tileZoom = (order: number, dpr: number): number => Math.log2(meters
 /** 衛星の絵を見せる zoom に出る段か（傾けた時の手前の分も見込む） */
 export const hasPhoto = (order: number, dpr: number): boolean => tileZoom(order - 1, dpr) < SATELLITE.fade[1] + 0.35;
 
-/** 道を絵に描き込むタイルで、線も作る物：広い道と鉄道（絵にも描き、注視点より遠くでだけ線に替わる＝粗いタイルの絵は引き伸ばされて太く見える）と、深いトンネル（絵には描かない。傾けると山の中で消える） */
+/** 道を絵に描き込むタイルで、線も作る物：高速道路など（絵にも描き、注視点より遠くでだけ線に替わる＝粗いタイルの絵は引き伸ばされて太く見える）と、深いトンネル（絵には描かない。傾けると山の中で消える） */
 export const keepsLine =
 	(depth: (w: Window, f: Feature) => number) =>
 	(f: Feature, w: Window): boolean =>
