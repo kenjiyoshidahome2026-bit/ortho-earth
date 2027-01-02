@@ -489,7 +489,8 @@ impl Towns {
                 continue;
             };
             k.used = self.frame;
-            if k.least > need * 0.7 || (d < FINE && !k.fine) {
+            // 近づいた時に細かくしたタイルは、離れたら粗く戻す＝戻さないと、通って来た道で、同じ眺めの建物の数が変わる
+            if k.least > need * 0.7 || (d < FINE && !k.fine) || (d > FINE * 2.5 && k.fine) {
                 wants.push((id, need * SPARE, d < FINE));
             }
             let Some(m) = &k.mesh else { continue };

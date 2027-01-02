@@ -9,7 +9,6 @@ public final class HereFeed: NSObject, CLLocationManagerDelegate {
 	private let places = CLLocationManager()
 	private weak var globe: GlobeView?
 	private var on = false
-	private var watching: [NSObjectProtocol] = []
 	/// 細かく測る：追いかけている・記録している間
 	public var fine = false { didSet { if fine != oldValue { tune() } } }
 
@@ -20,18 +19,15 @@ public final class HereFeed: NSObject, CLLocationManagerDelegate {
 		places.activityType = .fitness
 		places.headingFilter = 2 // 置いてある端末の細かい揺れで、地図を描き直させない
 		tune()
-		let see = { (name: Notification.Name, what: @escaping (HereFeed) -> Void) in
-			self.watching.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in if let self { what(self) } })
-		}
-		see(UIApplication.didEnterBackgroundNotification) { $0.rest() }
-		see(UIApplication.willEnterForegroundNotification) { if $0.on { $0.go() } }
-		see(UIDevice.orientationDidChangeNotification) { $0.turn() }
+		// selector で頼めば、この物が消える時に自分で外れる（位置の測りも、CLLocationManager と一緒に止まる）
+		for (name, what) in [
+			(UIApplication.didEnterBackgroundNotification, #selector(hidden)),
+			(UIApplication.willEnterForegroundNotification, #selector(shown)),
+			(UIDevice.orientationDidChangeNotification, #selector(turn)),
+		] { NotificationCenter.default.addObserver(self, selector: what, name: name, object: nil) }
 	}
-	deinit {
-		watching.forEach(NotificationCenter.default.removeObserver)
-		places.stopUpdatingLocation()
-		places.stopUpdatingHeading()
-	}
+	@objc private func hidden() { rest() }
+	@objc private func shown() { if on { go() } }
 	public func start() {
 		guard !on else { return }
 		on = true
@@ -56,7 +52,7 @@ public final class HereFeed: NSObject, CLLocationManagerDelegate {
 		places.stopUpdatingHeading()
 	}
 	/// 画面を横にしていても、画面の上の向きを測る
-	private func turn() {
+	@objc private func turn() {
 		switch globe?.window?.windowScene?.interfaceOrientation {
 		case .landscapeLeft: places.headingOrientation = .landscapeRight // 画面と端末で、左右の呼び方が逆
 		case .landscapeRight: places.headingOrientation = .landscapeLeft

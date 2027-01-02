@@ -414,6 +414,14 @@ const CALM: [[&str; 2]; 3] = [
     ["fn shadeTone(s: f32) -> vec3f { ", "fn shadeTone(s: f32) -> vec3f { if (F.ridgeX.w > 0.5) { return F.ridgeY.xyz; } "],
     ["fn beamTone(s: f32) -> vec3f { ", "fn beamTone(s: f32) -> vec3f { if (F.ridgeX.w > 0.5) { return F.ridgeU.xyz; } "],
 ];
+/// 太陽光の地面：空気の色は、画素ごとではなく頂点で求める（ゆっくりしか変わらない）
+const HIGH: [[&str; 2]; 5] = [
+    ["let a = air(height(p)); return c * mix(", "let a = AIR; return c * mix("],
+    ["(1.0 - air(height(p)).g)", "(1.0 - AIR.g)"],
+    ["@location(5) lon: f32 };", "@location(5) lon: f32, @location(6) air: vec3f };\nvar<private> AIR: vec3f;"],
+    ["select(offset.w, offset.w - 4.0, copy), to.w);", "select(offset.w, offset.w - 4.0, copy), to.w, air(height(p)));"],
+    ["	/*TORN*/\n", "	AIR = v.air;\n"],
+];
 /// 重ねるデータを見せるシェーダーの印
 const LAID: &str = "\n// laid\n@group(1) @binding(5) var plain: sampler;\n";
 /// 衛星の絵を見せるシェーダーの印
@@ -578,7 +586,7 @@ impl Gpu {
         let pipe = |code: &str, layouts: &[Option<&BindGroupLayout>], buffers: &[Option<VertexBufferLayout>], solid: bool, line: Option<PrimitiveTopology>, mark: Option<CompareFunction>| maker.pipe(code, layouts, buffers, solid, line, mark);
         use VertexStepMode::{Instance, Vertex as Each};
         let code = include_str!("../shaders/ground.wgsl").replace("F.over.w > 0.0 && ink.a", if tune.thin < 0.0 { "false && ink.a" } else { "F.over.w > 0.0 && ink.a" });
-        let sunny_ground = code.clone() + LAID + SEEN + SUNNY;
+        let sunny_ground = HIGH.iter().fold(code.clone(), |c, [a, b]| c.replace(a, b)) + LAID + SEEN + SUNNY;
         let ground = [code.clone(), code.clone() + LAID, code + LAID + SEEN].map(|code| pipe(
             &code,
             &[Some(&frame_layout), Some(&pic_layout)],
@@ -1222,6 +1230,9 @@ mod tests {
         });
         for [a, _] in EARLY {
             assert_eq!(cut.matches(a).count(), 1, "{a}");
+        }
+        for [a, _] in HIGH {
+            assert_eq!(ground.matches(a).count(), 1, "{a}");
         }
         for [a, _] in CALM {
             assert_eq!(include_str!("../shaders/common.wgsl").matches(a).count(), 1, "{a}");
