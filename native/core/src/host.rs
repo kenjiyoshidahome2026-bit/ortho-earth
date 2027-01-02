@@ -1,10 +1,10 @@
 //! 端末の画面に出す所：GPU を開き、画面の面を持ち、コマを出す。Android（android/rust）と iPhone（ios/rust）の橋で共通。
 //! 描くのも呼ぶのも、いつも同じ 1 本の糸。
 use crate::labels::Ink;
-use crate::{Globe, Options, camera::View, here::{Fix, Follow}, pick::Tap, save::{self, Saver}, data::{Kept, Sources}, gpu, math};
+use crate::{Globe, Options, camera::View, here::{Fix, Follow, TURN}, pick::Tap, save::{self, Saver}, data::{Kept, Sources}, gpu, math};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use wgpu::*;
 
 /// 描く先の窓。Host が面より長く持つ
@@ -34,6 +34,8 @@ pub struct Host<W> {
     show: f64,
     /// 範囲の保存。置く所が無ければ None
     saver: Option<Saver>,
+    /// この時が来たら、描き直す
+    wake: Option<Instant>,
     /// 前に知らせた眺め
     told: Option<View>,
     /// 押した所の答え。次に押すまで持つ
@@ -77,7 +79,7 @@ impl<W: Window> Host<W> {
         let globe = Globe::new(gpu::Gpu::new(device, queue, format, tune), &sources, view, o, names, Arc::new(move || d.store(true, Ordering::Release)))?;
         globe.problems.iter().for_each(|p| log::warn!("{p}"));
         let saver = globe.keep.clone().and_then(|k| Saver::new(sources, lang, k));
-        let mut host = Host { globe, screen: None, instance, adapter, dpr, dirty, cpu: 0.0, wait: 0.0, show: 0.0, saver, told: None, flew: false, tap: None };
+        let mut host = Host { globe, screen: None, instance, adapter, dpr, dirty, cpu: 0.0, wait: 0.0, show: 0.0, saver, wake: None, told: None, flew: false, tap: None };
         host.attach(surface, window, format)?;
         Ok(host)
     }
@@ -105,7 +107,8 @@ impl<W: Window> Host<W> {
     /// 1 コマを描く。描く物が無ければ false
     pub fn frame(&mut self) -> bool {
         let Some(s) = &mut self.screen else { return false };
-        if !self.dirty.swap(false, Ordering::AcqRel) {
+        let due = self.wake.take_if(|t| *t <= Instant::now()).is_some();
+        if !self.dirty.swap(false, Ordering::AcqRel) && !due {
             return false;
         }
         let before = Instant::now();
@@ -135,6 +138,8 @@ impl<W: Window> Host<W> {
         if stale {
             s.surface.configure(&self.globe.gpu.device, &s.config);
         }
+        // 画面の書き換えの合図に少し早く合わせる＝1 つ後の合図まで待たない
+        self.wake = self.globe.next.map(|n| start + n - Duration::from_millis(4));
         if more {
             self.dirty.store(true, Ordering::Release);
         }
@@ -224,10 +229,11 @@ impl<W: Window> Host<W> {
         self.globe.here.put(fix, Instant::now());
         self.dirty.store(true, Ordering::Release);
     }
-    /// 向き（度・北が 0・時計回り）。数でなければ、分からない。呼ぶたびに描き直す＝細かい揺れは渡す側で捨てる
+    /// 向き（度・北が 0・時計回り）。数でなければ、分からない。細かい揺れは渡す側で捨てる
     pub fn head(&mut self, to: f64) {
         self.globe.here.head(Some(to));
-        self.dirty.store(true, Ordering::Release);
+        let soon = Instant::now() + TURN;
+        self.wake = Some(self.wake.map_or(soon, |w| w.min(soon)));
     }
     /// 0＝追いかけない・1＝現在地を真ん中に・2＝向いている方を上に
     pub fn follow(&mut self, how: i32) {

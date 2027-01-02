@@ -76,6 +76,8 @@ final class Main: UIViewController {
 	/// 位置の許可なしで確かめる：start から北東へ、1 秒に 1.4 m ずつ歩いたふりをする
 	private func pretend(_ start: GlobeSpot) {
 		var n = 0.0
+		recording = true
+		show()
 		globe.record(true)
 		globe.follow(.heading)
 		Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak globe] _ in

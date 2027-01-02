@@ -5,7 +5,7 @@ use crate::math::*;
 use crate::tiles::Cull;
 use std::fmt::Write as _;
 use std::io::Write as _;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// 端末から届いた位置
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -31,6 +31,10 @@ const BLUE: [u8; 3] = [26, 115, 232];
 const TRAIL: [u8; 3] = [232, 78, 46];
 /// 位置は約 1 秒ごとに届く＝その間を同じ速さで動かす
 const GAP: f64 = 1.0;
+/// 動いたと見分けの付く、一番小さい動き（目盛り px）
+const SEEN: f64 = 0.25;
+/// 向きが変わる間と、速く動く間のコマの間（30 fps）
+pub const TURN: Duration = Duration::from_millis(32);
 /// これ（m）より離れたら、間を動かさずに移る
 const JUMP: f64 = 300.0;
 /// 追いかけを切る、1 本指の動き（目盛り px）。触れただけでは切らない
@@ -111,7 +115,7 @@ impl Here {
         }
         self.follow != Follow::Off
     }
-    /// 1 コマ進める。追いかけていれば眺めを変える。まだ動くなら moving、眺めを決めたなら led
+    /// 1 コマ進める。追いかけていれば眺めを変える。次に描く時は moving か next、眺めを決めたなら led
     pub fn step(&mut self, now: Instant, camera: &mut Camera) -> Step {
         let dt = self.last.replace(now).map_or(0.0, |t| (now - t).as_secs_f64()).min(0.1);
         let mut s = Step::default();
@@ -120,12 +124,18 @@ impl Here {
             // 細かい揺れでは動かさない
             if d.abs() > 0.5 {
                 *shown = (*shown + d * (1.0 - (-dt * 8.0).exp())).rem_euclid(360.0);
-                s.moving = true;
+                s.next = Some(TURN);
             }
         }
-        // 画面で 1 画素も動かない間は、描き直さない（電池のため）
-        let seen = 0.5 * crate::camera::meters_per_pixel(camera.view.zoom);
-        s.moving |= self.from.zip(self.fix).is_some_and(|((from, t), f)| (now - t).as_secs_f64() < GAP && meters(from, (f.lon, f.lat)) > seen);
+        // 画面で見分けの付く分だけ動くまで、描き直さない（電池のため）。歩く速さなら 1 秒に数コマで足りる
+        if let Some(((from, t), f)) = self.from.zip(self.fix) {
+            let (past, far) = ((now - t).as_secs_f64(), meters(from, (f.lon, f.lat)) / crate::camera::meters_per_pixel(camera.view.zoom));
+            if past < GAP && far > SEEN {
+                let wait = (GAP * SEEN / far).min(GAP - past);
+                let wait = Duration::from_secs_f64(wait).max(TURN);
+                s.next = Some(s.next.map_or(wait, |n| n.min(wait)));
+            }
+        }
         let (Some(at), true) = (self.at(now), self.follow != Follow::Off) else { return s };
         let (w, h) = (camera.w, camera.h);
         let v = camera.view;
@@ -195,7 +205,10 @@ impl Here {
 }
 #[derive(Default, Clone, Copy, Debug, PartialEq)]
 pub struct Step {
+    /// 次のコマも続けて描く（寄せている間）
     pub moving: bool,
+    /// この時間の後に、もう 1 コマ描けば足りる
+    pub next: Option<Duration>,
     pub led: bool,
 }
 /// 目から見た座標（右・上・奥）で、面と線を作る
@@ -463,16 +476,22 @@ mod tests {
         h.follow(Follow::Place, c.view, t);
         assert!(h.step(s(700), &mut c).led);
         h.put(Some(fix(20.0, 5.0, 1.0)), s(1000));
-        assert!(h.step(s(1500), &mut c).moving);
+        // 20 m＝画面で大きく動く：30 fps
+        let n = h.step(s(1500), &mut c);
+        assert!(!n.moving && n.next == Some(TURN));
         // 届いてから 0.5 秒＝半分の所
         let gone = |c: &Camera| meters(AT, (c.view.lon, c.view.lat));
         assert!((gone(&c) - 10.0).abs() < 0.1);
-        assert!(!h.step(s(2100), &mut c).moving && (gone(&c) - 20.0).abs() < 0.1);
+        assert!(h.step(s(2100), &mut c).next.is_none() && (gone(&c) - 20.0).abs() < 0.1);
+        // 歩く速さなら、1 秒に数コマ
+        h.put(Some(fix(21.4, 5.0, 2.0)), s(3000));
+        let n = h.step(s(3000), &mut c).next.unwrap();
+        assert!(n > Duration::from_millis(100) && n < Duration::from_millis(600), "{n:?}");
         // 触れただけでは続き、引っ張ると切れる
         h.touch();
         assert!(h.resist(5.0) && h.resist(5.0) && !h.resist(5.0));
         assert_eq!(h.following(), Follow::Off);
-        assert!(!h.step(s(2200), &mut c).led);
+        assert!(!h.step(s(3200), &mut c).led);
     }
     #[test]
     fn the_map_turns_the_short_way() {

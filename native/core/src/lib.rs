@@ -97,6 +97,8 @@ pub struct Globe {
     /// 前のコマの目と、最後に動いた時刻
     last: Option<(math::V3, math::V3, std::time::Instant)>,
     pace: Pace,
+    /// 次のコマを続けて描かなくてよい時、この時間の後に 1 コマ描く（現在地を追う間）
+    pub next: Option<std::time::Duration>,
     /// 直近のコマの内訳（ms）：届いた物を受け取る・タイルと建物を選ぶ・地名・描く命令を作って送る
     pub spent: [f64; 4],
 }
@@ -140,7 +142,7 @@ impl Globe {
         let towns = if o.small > 0.0 { Towns::new(data.clone(), gpu.loader(), o.most, arrived.clone()) } else { None };
         let labels = names.and_then(|(lang, ink)| Labels::new(data.clone(), lang, ink, o.dpr, o.signs, arrived.clone()));
         let tiles = Tiles::new(data.clone(), gpu.loader(), o.dpr, o.workers, o.budget, o.far, o.bake, arrived.clone());
-        Ok(Globe { camera: Camera::new(view), gpu, tiles, towns, labels, small: o.small, dpr: o.dpr, attribution, problems, keep, held: false, held_bytes: (0, 0), heard: 0, glide: Default::default(), fly: None, data, chosen: Default::default(), arrived, here: Default::default(), ease: false, hot: false, staying: true, last: None, pace: Pace::default(), spent: [0.0; 4] })
+        Ok(Globe { camera: Camera::new(view), gpu, tiles, towns, labels, small: o.small, dpr: o.dpr, attribution, problems, keep, held: false, held_bytes: (0, 0), heard: 0, glide: Default::default(), fly: None, data, chosen: Default::default(), arrived, here: Default::default(), ease: false, hot: false, staying: true, last: None, pace: Pace::default(), next: None, spent: [0.0; 4] })
     }
     /// この眺めにする
     pub fn look(&mut self, view: View) {
@@ -265,8 +267,11 @@ impl Globe {
         };
         self.last = Some((eye.pos, eye.fwd, since));
         let moving = now - since < REST;
-        let late = self.pace.tick(now, moving);
-        self.gpu.light = self.ease && moving && (self.hot || late || self.gpu.light && !self.pace.calm());
+        // 現在地を追うだけの間は、わざとコマを間引いている＝遅れと見て、軽く描いたりしない
+        let calm = step.led && !step.moving && !self.held && self.fly.is_none() && !self.glide.running();
+        let late = self.pace.tick(now, moving && !calm);
+        self.next = step.next;
+        self.gpu.light = self.ease && moving && !calm && (self.hot || late || self.gpu.light && !self.pace.calm());
         let more = more || step.moving || self.fly.is_some() || self.glide.running() || self.gpu.light; // 止まったら、きれいな絵で描き直す
         let (lon, lat, h) = math::to_lon_lat(eye.pos);
         let clearance = (h - self.tiles.height_at(lon, lat)).max(1.0);

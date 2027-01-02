@@ -137,6 +137,8 @@ class MainActivity : Activity() {
 	/** 位置の許可なしで確かめる：start から北東へ、1 秒に 1.4 m ずつ歩いたふりをする */
 	private fun pretend(start: View) {
 		var n = 0
+		recording = true
+		show()
 		globe.record(true)
 		globe.follow(Follow.Heading)
 		val step = object : Runnable {
