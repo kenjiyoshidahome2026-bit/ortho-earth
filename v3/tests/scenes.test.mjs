@@ -163,6 +163,21 @@ test("the balloons a KML tour opens are its captions", () => {
 	);
 });
 
+test("the time of a KML tour's views moves the sun", () => {
+	const fly = (lon, when, mode = "bounce") =>
+		`<gx:FlyTo><gx:duration>1</gx:duration><gx:flyToMode>${mode}</gx:flyToMode><LookAt>${when ? `<gx:TimeStamp><when>${when}</when></gx:TimeStamp>` : ""}<longitude>${lon}</longitude><latitude>35</latitude><range>800</range></LookAt></gx:FlyTo>`;
+	const s = readTour(
+		`<kml xmlns:gx="x"><Document><gx:Tour><gx:Playlist>${fly(139, "2026-06-10T00:30:00Z")}<gx:Wait><gx:duration>1</gx:duration></gx:Wait>${fly(139, "", "smooth")}${fly(139.1, "", "smooth")}${fly(100, "2026-06-10T12:00:00+09:00")}${fly(90, "2026-06-10T05:00")}${fly(80, "2026")}</gx:Playlist></gx:Tour></Document></kml>`,
+	);
+	const r = reel(s, 1000, 800);
+	assert.deepEqual(
+		r.marks.map((m) => new Date(r.at(m.land).time).toISOString().slice(11, 16)),
+		["00:30", "00:30", "03:00", "05:00", "05:00"],
+	);
+	// 時刻の無いツアーは、地図の時刻に触らない
+	assert.equal(reel(readTour(`<gx:Tour>${fly(1, "")}</gx:Tour>`), 1000, 800).at(0).time, null);
+});
+
 test("a script with light turns the lit windows on, unless it says no", () => {
 	const s = (light) => readScript({ light, scenes: [{ view: "#15/35/139" }] }).windows;
 	assert.deepEqual([s(true), s({}), s({ cityLights: false }), s(false), s(undefined)], [true, true, false, false, false]);

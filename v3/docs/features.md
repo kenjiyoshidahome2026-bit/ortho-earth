@@ -49,6 +49,7 @@
 - `.scenes`（gzip も。`"type":"scenes"` と書いた `.json` も）を落とすか、頁の URL に `?scene=https://…` を付けると上演する。書式は v2 と同じ（`apps/japan-map/demo/scene-format.md`）。KML・KMZ に Tour が在れば、図形を開いてから上演する。
 - 読める物：`view`・`glide`・`fade`（`dissolve` も）・`via`・`pre`・`travel`・`hold`・`orbit`・`rise`・`push`・`time`・`slide`・`look`・`sub`・題と字幕（言語ごと）、台本の `opening`・`ending`・`credit`・`light`・`date`・`utcOffset`・`mobile`・`waitLoading`（20 秒まで待つ）。
 - KML のツアーの字幕：`AnimatedUpdate` の `gx:balloonVisibility` で開いた地物の `name` を、閉じるまで出す。下の行は `Snippet`、無ければ `description` の 1 行目（HTML の札が在るか 80 字を超える物は出さない）。Google Earth では同じ物が吹き出しになる。次の場所へ飛ぶ間は消す。
+- KML のツアーの時刻：視点（`LookAt`・`Camera`）の中の `gx:TimeStamp` を、その場面の地図の時刻にする（太陽光の向きが変わる）。飛ぶ間に少しずつ移る。時間帯の無い物は UTC、日付だけの物は読まない。
 - `drop/scenes.ts` が台本を「何秒の時に、どこから見るか」に直し、`drop/stage.ts` が毎コマ `jumpTo` で動かす（どちらも、開いた時に読み込む）。だから棒で好きな所へ動かせる。地図をつかむと止まり、▶ で続きの視点へ戻って再開する。別のファイルを開くと終わる。
 - 終わると、始める前の画面へ帰る。× で時刻と太陽光も戻る。動きを減らす設定の端末では、止まった状態で始まる。
 - 動く間は着く所を、着いて全部届いたら次の場面を、先に読む（`globe.expect`）。

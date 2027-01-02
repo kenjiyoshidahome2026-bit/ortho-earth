@@ -485,6 +485,13 @@ function captions(kml: string, ids: Set<string>): Map<string, Pick<Step, "words"
 	}
 	return out;
 }
+/** 視点に付いた時刻（LookAt・Camera の中の gx:TimeStamp）。時間帯の無い物は UTC。日付だけの物は、光を決められないので読まない */
+const whenIn = (s: string): string | undefined => {
+	const t = text(inner(s, "LookAt") ?? inner(s, "Camera") ?? "", "when").trim();
+	if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(t)) return undefined;
+	const at = /(Z|[+-]\d{2}:?\d{2})$/.test(t) ? t : t + "Z";
+	return Number.isFinite(Date.parse(at)) ? at : undefined;
+};
 export const hasTour = (kml: string): boolean => /<(?:\w+:)?Tour[\s>]/.test(kml);
 /** 最初の Tour を台本に。smooth の FlyTo が続く所は止まらない 1 本の道、bounce は飛行、Wait は止まる秒、AnimatedUpdate で開いた吹き出しは字幕。視点が 1 つも無ければ null */
 export function readTour(kml: string): Script | null {
@@ -494,7 +501,7 @@ export function readTour(kml: string): Script | null {
 	const list = inner(tour, "Playlist") ?? tour,
 		steps: Step[] = [],
 		/** 場面 → 吹き出しの地物の id */ said = new Map<Step, string>();
-	let via: { to: View; travel?: number }[] = [],
+	let via: { to: View; travel?: number; time?: string }[] = [],
 		open = "",
 		/** 続く smooth の途中で開いた物 */ met = "";
 	const add = (to: View, how: How, more: Partial<Step> = {}): void => {
@@ -504,8 +511,8 @@ export function readTour(kml: string): Script | null {
 		},
 		land = (): void => {
 			if (via.length) {
-				const { to, travel } = via.at(-1)!;
-				add(to, via.length > 1 ? "path" : "glide", { travel, path: via });
+				const { to, travel, time } = via.at(-1)!;
+				add(to, via.length > 1 ? "path" : "glide", { travel, path: via, time });
 				via = [];
 			}
 		};
@@ -529,11 +536,12 @@ export function readTour(kml: string): Script | null {
 		}
 		const to = viewIn(body);
 		if (!to) continue;
-		if (!steps.length) add(to, "cut");
-		else if (text(body, "flyToMode") === "smooth") via.push({ to, travel: secs || undefined });
+		const time = whenIn(body);
+		if (!steps.length) add(to, "cut", { time });
+		else if (text(body, "flyToMode") === "smooth") via.push({ to, travel: secs || undefined, time });
 		else {
 			land();
-			add(to, "fly");
+			add(to, "fly", { time });
 		}
 	}
 	land();
