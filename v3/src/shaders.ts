@@ -250,7 +250,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 	/*MELT*/
 	 let ink = textureSample(picture, smp, v.uv); var raw = ink.rgb; let z = F.more.x - log2(away(v.p));
 	// 絵に描き込んだ道（透け具合が印。ground.ts）は、傾けた画面の遠くで、まわりの色（縮めた絵の段 4＝道が無い）へ溶かす
-	if (F.over.w > 0.0) { raw = mix(raw, textureSampleLevel(picture, smp, v.uv, 4.0).rgb, clamp((1.0 - ink.a) * 30.0, 0.0, 1.0) * smoothstep(1.2, 1.55, length(v.p) / F.chart.z)); }
+	if (F.over.w > 0.0 && ink.a < 0.99) { let melt = clamp((1.0 - ink.a) * 30.0, 0.0, 1.0) * smoothstep(1.2, 1.55, length(v.p) / F.chart.z); if (melt > 0.0) { raw = mix(raw, textureSampleLevel(picture, smp, v.uv, 4.0).rgb, melt); } }
 	if (F.home.w > 0.5) {   // 地球の他：太陽光なら本当の太陽の明暗と、その向きの陰影。切れば北西からの一様な光
 		let up = normalize(v.p + F.home.xyz); let east = normalize(cross(vec3f(0.0, 0.0, 1.0), up)); let north = cross(up, east);
 		let on = F.light.w > 0.5; let s = F.light.xyz; let side = vec2f(dot(s, east), dot(s, north)); let high = clamp(asin(clamp(dot(s, up), -1.0, 1.0)), 0.0873, 1.0472);   // 陰影の太陽は高さ 5〜60 度に留める
@@ -311,7 +311,7 @@ fn bore(up: vec3f) -> f32 { return smoothstep(${TUNNEL.steep[0].toFixed(2)}, ${T
 	let flatness = max(abs(dot(normalize(end), up)), 0.08); let off = far / F.chart.z;   // off＝注視点までの何倍の遠さか
 	var fade = mix(smoothstep(1.05, 1.3, off), 1.0, max(up0.w, f32(sunk)));
 	// 傾けた画面の遠く：横へ走る線だけが薄くなり、奥へ向かう部分が切れ端に見える＝奥行きで縮んだ太さで、向きに関係なく同じだけ薄くして消す
-	if (F.over.w > 0.0 && F.chart.w <= 0.0) { fade *= mix(1.0, smoothstep(0.05, 0.45, w * flatness), smoothstep(1.3, 2.0, off)); }
+	if (F.over.w > 0.0 && F.chart.w <= 0.0) { fade *= mix(1.0, smoothstep(0.05, 0.45, w * flatness), smoothstep(1.3, 2.0, off)) * (1.0 - smoothstep(2.2, 2.8, off)); }
 	if (fade <= 0.004) { w = 0.0; }
 	let hw = w * 0.5 * px; let pad = hw + 1.0 * px / flatness;
 	let across = (q.y * 2.0 - 1.0) * pad; let turn = select(run.z, run.w, q.x > 0.5); let sign = q.x * 2.0 - 1.0;

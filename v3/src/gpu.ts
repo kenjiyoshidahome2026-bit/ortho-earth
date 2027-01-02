@@ -1790,7 +1790,11 @@ export class Gpu {
 					ground.forEach((g, i) => {
 						const [first, count] = g.lines?.ranges[k] ?? [0, 0],
 							[far, near] = s.ground[i].zooms;
-						if (g.paved && !eye.flat && len(sub(g.center, eye.pos)) + s.ground[i].r < 1.05 * eye.dist) return; // 絵の道だけで足りる所
+						if (!eye.flat) {
+							const d = len(sub(g.center, eye.pos)) / eye.dist,
+								r = s.ground[i].r / eye.dist;
+							if ((g.paved && d + r < 1.05) || (s.lite && d - r > 2.8)) return; // 絵の道だけで足りる所と、線が薄れて消えた所（shaders.ts の ROAD）
+						}
 						if (!count || near <= (edge ? road.casing!.from : road.from - (road.soft ?? 1)) || far >= (road.to ?? 99) + 1)
 							return; // 太さが 0 になる所（ROAD の vs と同じ条件）は、頂点の仕事ごと省く
 						lined(g, i, [first, count]);
