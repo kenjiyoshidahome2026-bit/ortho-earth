@@ -375,7 +375,8 @@ impl Streets {
     pub fn place(&mut self, gpu: &mut Gpu, v: &Scene, tiles: &mut [&mut Vec<Street>], taken: &mut Taken, out: &mut Vec<Stamp>, asks: &mut Vec<Ask>) -> (usize, bool) {
         let (eye, f, st) = (v.eye, v.frame, &style().streets);
         let (tx, ty) = (eye.w / 2.0 / eye.focal, eye.h / 2.0 / eye.focal);
-        let far = eye.dist * (6.0 - 4.5 * smoothstep(30.0, 60.0, v.pitch));
+        // 遠くの道は溶けて消える（ground.wgsl）＝その上に名前だけを残さない
+        let far = eye.dist * (6.0 - 4.5 * smoothstep(30.0, 60.0, v.pitch)).min(1.6);
         // 地中のトンネルの線が薄くなったら、名前も消す
         let (a, b) = style().bore;
         let sunk = smoothstep(a, b, -dot(eye.fwd, unit(eye.pos))) < 0.5;
