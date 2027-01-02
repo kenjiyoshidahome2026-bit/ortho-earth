@@ -136,7 +136,10 @@ fn within(data: &Data, id: Id, eye: V3, dir: V3, far: f64, rule: &Rule) -> crate
     Ok(best.map(|(t, k)| {
         let (height, props) = match blocks.prisms.get(spans[k].0) {
             Some(p) => (p.known.then_some(p.top as f64), p.props.clone()),
-            None => (Some(blocks.meshes[spans[k].0 - blocks.prisms.len()].z.iter().fold(0.0f32, |a, &b| a.max(b)) as f64), vec![]),
+            None => {
+                let m = &blocks.meshes[spans[k].0 - blocks.prisms.len()];
+                (Some(m.z.iter().fold(0.0f32, |a, &b| a.max(b)) as f64), m.props.clone())
+            }
         };
         (t, Building { height, props, shape: shape(k).map(|t| t.map(|p| along(center, p, 1.0))).collect() })
     }))

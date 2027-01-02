@@ -3,7 +3,7 @@ package org.orthoearth.globe
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** 保存した範囲。done＝全部そろった・bytes＝大きさ（範囲どうしで共に使う分も数える）・at＝保存した時（1970 年からの ms） */
+/** 保存した範囲。done＝全部そろった・bytes＝保存で増えた大きさ（他の範囲と共に使う分は数えない）・at＝保存した時（1970 年からの ms） */
 data class Area(val id: String, val name: String, val view: View, val at: Long, val done: Boolean, val bytes: Long)
 
 /** 保存の進み */

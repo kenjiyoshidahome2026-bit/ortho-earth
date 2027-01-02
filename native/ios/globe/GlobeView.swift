@@ -51,17 +51,44 @@ public struct GlobeTap: Decodable {
 		return (lon, lat, height)
 	}
 }
-/// 出典の札。地図の隅に重ねて置く。地図のデータの決まりで、出典は必ず見せる
-public final class GlobeCredit: UILabel {
+/// 出典の札。地図の隅に重ねて置く。普段は 1 行で、押すと全文が開く。地図のデータの決まりで、出典は必ず見せる
+public final class GlobeCredit: UITextView {
+	private var list: [String] = []
+	private var wideOpen = false
+	private var tall: NSLayoutConstraint!, wide: NSLayoutConstraint!
 	public init(_ globe: GlobeView) {
-		super.init(frame: .zero)
+		super.init(frame: .zero, textContainer: nil)
+		isEditable = false
+		isSelectable = false
+		isScrollEnabled = false
 		textColor = .white
-		backgroundColor = UIColor(white: 0, alpha: 0.4)
+		backgroundColor = UIColor(white: 0, alpha: 0.6)
 		font = .systemFont(ofSize: 10)
-		numberOfLines = 0
-		globe.credits { [weak self] list in DispatchQueue.main.async { self?.text = " " + list.joined(separator: " / ") + " " } }
+		textContainer.lineBreakMode = .byTruncatingTail
+		tall = heightAnchor.constraint(equalToConstant: UIScreen.main.bounds.height * 0.4)
+		wide = widthAnchor.constraint(equalToConstant: UIScreen.main.bounds.width * 0.85)
+		addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(flip)))
+		globe.credits { [weak self] list in
+			DispatchQueue.main.async {
+				self?.list = list
+				self?.show()
+			}
+		}
 	}
 	@available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+	@objc private func flip() {
+		wideOpen.toggle()
+		show()
+	}
+	private func show() {
+		guard let first = list.first(where: { $0.contains("OpenStreetMap") }) ?? list.first else { return }
+		// 開いても、画面の 4 割まで。残りは送って読む
+		textContainer.maximumNumberOfLines = wideOpen ? 0 : 1
+		isScrollEnabled = wideOpen
+		tall.isActive = wideOpen
+		wide.isActive = wideOpen
+		text = wideOpen ? list.joined(separator: "\n") : first + (list.count > 1 ? " ＋\(list.count - 1)" : "")
+	}
 }
 /// 地図の追いかけ方：追いかけない・現在地を真ん中に・さらに向いている方を上に
 public enum GlobeFollow: Int32 { case off, place, heading }

@@ -539,8 +539,13 @@ impl Bundle {
         self.ask(s, |k, key| k.placed(key))
     }
     fn ask(&self, s: &Spot, f: impl Fn(&Keep, &str) -> bool) -> bool {
-        let Place::Web { base, .. } = &self.src.place else { return true };
-        self.src.keep.as_ref().is_some_and(|k| f(k, &format!("{}|{}-{}", self.src.url(base, &s.file), s.from, s.len)))
+        let Some(key) = self.key(s) else { return true };
+        self.src.keep.as_ref().is_some_and(|k| f(k, &key))
+    }
+    /// 置く時の鍵。手元のフォルダの束には無い
+    pub fn key(&self, s: &Spot) -> Option<String> {
+        let Place::Web { base, .. } = &self.src.place else { return None };
+        Some(format!("{}|{}-{}", self.src.url(base, &s.file), s.from, s.len))
     }
     pub fn fetch(&self, s: &Spot) -> Res<()> {
         let n = self.src.range(&s.file, s.from, s.len)?.len() as u64;

@@ -4,7 +4,7 @@
 use crate::bundle::{Bundle, Res, Spot, err, whole};
 use crate::camera::meters_per_pixel;
 use crate::data::Sources;
-use crate::keep::Keep;
+use crate::keep::{Keep, hash};
 use crate::math::{Id, wrap_lon};
 use crate::names::WORDED;
 use serde_json::{Value, json};
@@ -314,8 +314,9 @@ impl Shared {
         let id = p.area["id"].as_str().unwrap().to_string();
         let before = areas(&self.dir.join("areas")).into_iter().find(|a| a["id"] == id.as_str());
         let old = self.keys(&id);
-        // 途中で閉じても続きから取れるよう、先に書いておく。保存し直しでは、そろうまで前の物も残す
-        let hold = |used: HashMap<u128, u64>| old.iter().copied().chain(used.into_keys()).collect::<HashSet<_>>().into_iter();
+        // 途中で閉じても続きから取れるよう、これから取る物の鍵も先に書いておく。保存し直しでは、そろうまで前の物も残す
+        let coming: Vec<u128> = p.list.iter().filter_map(|(n, s)| p.bundles[*n].key(s)).map(|k| hash(&k)).collect();
+        let hold = |used: HashMap<u128, u64>| old.iter().chain(&coming).copied().chain(used.into_keys()).collect::<HashSet<_>>().into_iter();
         let part = before.unwrap_or_else(|| p.area.clone());
         self.put(&part, hold(p.keep.used()))?;
         self.total.store(p.list.iter().map(|(_, s)| s.len).sum(), Ordering::Relaxed);
@@ -340,7 +341,9 @@ impl Shared {
         let used = p.keep.used();
         let mut area = p.area;
         area["done"] = true.into();
-        area["bytes"] = used.values().sum::<u64>().into();
+        // 他の範囲と共に使う分（世界の粗い地図など）は数えない＝足すと、端末で使う大きさになる
+        let others: HashSet<u128> = areas(&self.dir.join("areas")).iter().filter_map(|a| a["id"].as_str()).filter(|i| *i != id).flat_map(|i| self.keys(i)).collect();
+        area["bytes"] = used.iter().filter(|(k, _)| !others.contains(k)).map(|(_, n)| n).sum::<u64>().into();
         self.put(&area, used.into_keys())?;
         self.sweep();
         Ok(State::Saved(id))
@@ -445,6 +448,32 @@ mod tests {
         v.go().unwrap();
         until(&v, "saved");
         assert_eq!(files(&saved), n);
+        v.drop_area(&id).unwrap();
+        until(&v, "idle");
+        assert!(files(&saved) == 0);
+        // 取っている途中で落ちる：取った分は残り、続きだけを取る
+        forget();
+        let d = Data::open(&s).unwrap();
+        let v = saver(&d);
+        v.plan(area, "途中", "").unwrap();
+        let all = until(&v, "planned")["bytes"].as_u64().unwrap();
+        let State::Planned(p) = std::mem::take(&mut *v.0.state.lock().unwrap()) else { panic!() };
+        let n = p.list.len() / 2;
+        let id = p.area["id"].as_str().unwrap().to_string();
+        let keep = p.keep.clone();
+        let half: Vec<String> = p.list[..n].iter().filter_map(|(b, s)| p.bundles[*b].key(s)).collect();
+        up(false);
+        v.0.stop.store(true, Ordering::Relaxed);
+        assert!(v.0.save(*p).is_err());
+        for k in &half {
+            keep.put(k, b"x");
+        }
+        up(true);
+        let v = saver(&d);
+        v.plan(area, "", &id).unwrap();
+        assert!(until(&v, "planned")["bytes"].as_u64().unwrap() < all);
+        assert!(half.iter().all(|k| keep.placed(k)));
+        v.stop();
         v.drop_area(&id).unwrap();
         until(&v, "idle");
         assert!(files(&saved) == 0 && v.list() == "[]");

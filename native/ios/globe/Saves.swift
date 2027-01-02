@@ -1,6 +1,6 @@
 import Foundation
 
-/// 保存した範囲。done＝全部そろった・bytes＝大きさ（範囲どうしで共に使う分も数える）・at＝保存した時（1970 年からの ms）
+/// 保存した範囲。done＝全部そろった・bytes＝保存で増えた大きさ（他の範囲と共に使う分は数えない）・at＝保存した時（1970 年からの ms）
 public struct GlobeArea: Decodable {
 	public let id, name: String
 	public let lon, lat, zoom, at: Double

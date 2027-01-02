@@ -124,6 +124,7 @@ pub struct Solid {
     pub z: Vec<f32>,
     pub tris: Vec<u32>,
     pub ground: Option<f32>,
+    pub props: Vec<(String, String)>,
 }
 #[derive(Default)]
 pub struct Blocks {
@@ -148,7 +149,7 @@ pub fn decode_blocks(bytes: &[u8], props: bool) -> Res<Blocks> {
         let n = body.varint()? as usize;
         let name = body.take(n)?;
         if name.ends_with(b"3d") {
-            body.solids(&mut out.meshes)?;
+            body.solids(&mut out.meshes, props)?;
             continue;
         }
         if name != b"buildings" {
@@ -240,9 +241,9 @@ impl<'a> Bytes<'a> {
         }
         Ok((how >> 5, v))
     }
-    fn solids(&mut self, out: &mut Vec<Solid>) -> Res<()> {
+    fn solids(&mut self, out: &mut Vec<Solid>, props: bool) -> Res<()> {
         let ext = self.varint()? as f32;
-        let mut grounds = false;
+        let (mut grounds, mut told) = (false, false);
         for i in 0..self.varint()? {
             let kind = self.varint()?;
             if (i == 0) != (kind == 4) {
@@ -251,7 +252,9 @@ impl<'a> Bytes<'a> {
             if i > 0 {
                 let n = self.varint()? as usize;
                 // 形のすぐ後ろに在る時だけ読める（書き手の並び）
-                grounds |= self.take(n)? == b"ground" && i == 1 && kind == 24;
+                let name = self.take(n)?;
+                grounds |= name == b"ground" && i == 1 && kind == 24;
+                told |= name == b"source" && i == 1 + grounds as u32 && kind == 28;
             }
         }
         if self.varint()? != 6 {
@@ -283,6 +286,18 @@ impl<'a> Bytes<'a> {
         } else {
             None
         };
+        // 棟ごとの出どころ（文字の列：番号・語の長さ・語）
+        let mut from: Vec<String> = vec![];
+        if told && props {
+            let _ = self.varint()?;
+            let (at, sizes) = (self.stream()?.1, self.stream()?.1);
+            self.take(2)?;
+            let _ = self.varint()?;
+            let n = self.varint()? as usize;
+            let mut text = Bytes { b: self.take(n)?, at: 0 };
+            let words = sizes.iter().map(|&n| text.take(n as usize).map(|b| String::from_utf8_lossy(b).into_owned())).collect::<Res<Vec<_>>>()?;
+            from = at.iter().map(|&i| words.get(i as usize).cloned().unwrap_or_default()).collect();
+        }
         let (mut a, mut t) = (0, 0);
         for (i, (&n, &k)) in rings.iter().zip(&tris).enumerate() {
             let (n, k) = (n as usize, 3 * k as usize);
@@ -293,6 +308,7 @@ impl<'a> Bytes<'a> {
                     z: verts[2 * total + a..2 * total + a + n].iter().map(|&z| z as f32 / 100.0).collect(),
                     tris,
                     ground: feet.as_ref().and_then(|f| f.get(i).copied()).filter(|g| g.is_finite()),
+                    props: from.get(i).filter(|s| !s.is_empty()).map(|s| ("source".to_string(), s.clone())).into_iter().collect(),
                 });
             }
             (a, t) = (a + n, t + k);
@@ -547,9 +563,11 @@ impl Data {
         let places = s.places.as_ref().and_then(|u| Bundle::open(u, "vector", keep).map_err(&mut note).ok());
         let mut attribution: Vec<String> = vec![];
         for b in [Some(&map.bundle), dem.first().map(|d| &d.0), world.as_ref().map(|v| &v.bundle), coast.as_ref().map(|v| &v.bundle)].into_iter().flatten().chain(&blocks).chain(&places) {
-            let a = b.attribution().to_string();
-            if !a.is_empty() && !attribution.contains(&a) {
-                attribution.push(a);
+            // 1 つの文に何件も並ぶ。同じ物は 1 度だけ（sources.ts の credits と同じ）
+            for a in b.attribution().split(['·', '\n']).map(str::trim) {
+                if !a.is_empty() && !attribution.iter().any(|o| o == a) {
+                    attribution.push(a.into());
+                }
             }
         }
         Ok(Data { map, patch, dem, world, coast, blocks, places, words: s.words.clone(), keep: keep.cloned(), attribution, problems })
@@ -592,7 +610,17 @@ impl Data {
         for b in self.blocks[light..].iter().chain(&self.blocks[..light]).filter(|b| b.orders.contains(&id.order)) {
             match b.tile(id).and_then(|t| t.map(|t| decode_blocks(&t, props)).transpose()) {
                 Ok(None) => {}
-                Ok(t) => return Ok(t),
+                Ok(mut t) => {
+                    // 出どころの符号に、目録が持つ名前とライセンスを添える
+                    let notes = &b.catalog["sources"];
+                    for p in t.iter_mut().flat_map(|t| t.prisms.iter_mut().map(|p| &mut p.props).chain(t.meshes.iter_mut().map(|m| &mut m.props))) {
+                        let Some(note) = p.iter().find(|p| p.0 == "source").and_then(|p| notes.get(&p.1)) else { continue };
+                        for (k, name) in [("name", "source_name"), ("license", "source_license")] {
+                            p.extend(note[k].as_str().map(|v| (name.to_string(), v.to_string())));
+                        }
+                    }
+                    return Ok(t);
+                }
                 Err(e) => bad = Some(e),
             }
         }

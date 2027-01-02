@@ -53,7 +53,7 @@ final class Main: UIViewController {
 		globe = GlobeView(sources: s, start: start, tune: t)
 		view = globe
 		let credit = GlobeCredit(globe)
-		for (l, edge) in [(words, true), (credit, false)] as [(UILabel, Bool)] {
+		for (l, edge) in [(words, true), (credit, false)] as [(UIView, Bool)] {
 			view.addSubview(l)
 			l.translatesAutoresizingMaskIntoConstraints = false
 			let safe = view.safeAreaLayoutGuide

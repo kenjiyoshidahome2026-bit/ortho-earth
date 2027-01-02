@@ -211,7 +211,7 @@ fn sum(b: &[u8]) -> [u8; HEAD] {
     c.sum().to_le_bytes()
 }
 /// FNV-1a（128 ビット）。Rust の版が変わっても同じ名前になる
-fn hash(key: &str) -> u128 {
+pub fn hash(key: &str) -> u128 {
     key.bytes().fold(0x6c62272e07bb014262b821756295c58d, |h, b| (h ^ b as u128).wrapping_mul(0x0000000001000000000000000000013b))
 }
 
