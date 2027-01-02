@@ -290,8 +290,8 @@ const TAPER: [[&str; 2]; 6] = [
 const THIN: [&str; 2] = ["let z = F.more.x - log2(far);", "let z = F.more.x - log2(far) - THIN * log2(max(far / (1.3 * F.chart.z), 1.0));"];
 /// 描き込んだ道を、傾けた画面の遠く（注視点までの 1.25 倍より先）で、まわりの色へ溶かす
 const FADE: [&str; 2] = [
-    "let raw = textureSample(picture, smp, v.uv).rgb; let z = F.more.x - log2(away(v.p));",
-    "let inked = textureSample(picture, smp, v.uv); let around = textureSampleBias(picture, smp, v.uv, 5.0).rgb; let gone = smoothstep(1.25, 1.9, length(v.p) / F.chart.z);\n	 let raw = mix(inked.rgb, around, min(inked.a * 2.0, 1.0) * gone); let z = F.more.x - log2(away(v.p));",
+    "let ink = textureSample(picture, smp, v.uv); let raw = ink.rgb; let z = F.more.x - log2(away(v.p));",
+    "let inked = textureSample(picture, smp, v.uv); let around = textureSampleBias(picture, smp, v.uv, 5.0).rgb; let gone = smoothstep(1.25, 1.9, length(v.p) / F.chart.z);\n	 let raw = mix(inked.rgb, around, min(inked.a * 2.0, 1.0) * gone); let ink = vec4f(raw, 1.0 - inked.a); let z = F.more.x - log2(away(v.p));",
 ];
 /// 絵の質と速さの加減（測って決めるための物）
 #[derive(Clone, Copy, Debug)]

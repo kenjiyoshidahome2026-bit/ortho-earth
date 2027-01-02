@@ -208,7 +208,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 	let m = vec2f(textureDimensions(slopes)); var slope = textureSample(slopes, smp, (v.uv * (m - 2.0) + 1.0) / m).rg;
 	let stretch = 1.0 / (512.0 * max(length(fwidth(v.uv)), 1e-7));   // 絵の 1 画素が画面の何画素か
 	/*MELT*/
-	 let raw = textureSample(picture, smp, v.uv).rgb; let z = F.more.x - log2(away(v.p));
+	 let ink = textureSample(picture, smp, v.uv); let raw = ink.rgb; let z = F.more.x - log2(away(v.p));
 	if (F.home.w > 0.5) {   // 地球の他：太陽光なら本当の太陽の明暗と、その向きの陰影。切れば北西からの一様な光
 		let up = normalize(v.p + F.home.xyz); let east = normalize(cross(vec3f(0.0, 0.0, 1.0), up)); let north = cross(up, east);
 		let on = F.light.w > 0.5; let s = F.light.xyz; let side = vec2f(dot(s, east), dot(s, north)); let high = clamp(asin(clamp(dot(s, up), -1.0, 1.0)), 0.0873, 1.0472);   // 陰影の太陽は高さ 5〜60 度に留める
@@ -230,6 +230,7 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p
 			let lamps = textureSampleLevel(lampMap, lampSmp, world(v.p), 0.0).rgb;
 			glow = pow(lamps, vec3f(1.5)) * mix(vec3f(1.7, 1.35, 0.85), vec3f(2.8, 2.3, 1.6), sat) * F.more.w;
 		}
+		glow += vec3f(0.32, 0.24, 0.13) * clamp((c.r - c.b) * 4.0, 0.0, 1.0) * clamp((1.0 - ink.a) * 4.0, 0.0, 1.0);   // 絵に描き込んだ道（透け具合が印。ground.ts）も、線の道と同じく街灯に照らす
 		c = mix(c, dim(c) + glow, k);
 	}
 	return vec4f(haze(c, v.p), 1.0);

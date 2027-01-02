@@ -490,6 +490,19 @@ impl Labels {
             for g in ground.iter().filter(|g| g.order >= k) {
                 let id = g.up(g.order - k);
                 if seen.insert(id) {
+                    if !self.lines.contains_key(&id) {
+                        // 段が替わった所：新しい線が届くまで、前の段の線を使う＝名前と標識が一度に消えない
+                        let old: Vec<Id> = match (1..=id.order.min(3)).map(|d| id.up(d)).find(|a| self.lines.contains_key(a)) {
+                            Some(a) => vec![a],
+                            None => id.kids().into_iter().filter(|k| self.lines.contains_key(k)).collect(),
+                        };
+                        for a in old {
+                            if seen.insert(a) {
+                                self.lines.get_mut(&a).unwrap().1 = self.frame;
+                                self.along.push(a);
+                            }
+                        }
+                    }
                     match self.lines.get_mut(&id) {
                         Some(l) => {
                             l.1 = self.frame;
