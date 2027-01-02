@@ -4,6 +4,7 @@ use jni::JNIEnv;
 use jni::objects::{JClass, JObject, JString};
 use jni::sys::{jboolean, jdouble, jint, jlong, jstring};
 use ndk::native_window::NativeWindow;
+use ortho_core::here::Fix;
 use ortho_core::host::{self, Window};
 use ortho_core::labels::{Ink, Inked};
 use ortho_core::{Options, camera::View, gpu};
@@ -141,6 +142,41 @@ extern "system" fn Java_org_orthoearth_globe_Native_hot(mut env: JNIEnv, _: JCla
     guard(&mut env, (), |_| {
         app(at)?.globe.hot = hot != 0;
         Ok(())
+    })
+}
+/// 現在地。accuracy が負＝分からなくなった
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_orthoearth_globe_Native_here(mut env: JNIEnv, _: JClass, at: jlong, lon: jdouble, lat: jdouble, accuracy: jdouble, time: jdouble) {
+    guard(&mut env, (), |_| Ok(app(at)?.here((accuracy >= 0.0).then_some(Fix { lon, lat, accuracy, time }))))
+}
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_orthoearth_globe_Native_head(mut env: JNIEnv, _: JClass, at: jlong, to: jdouble) {
+    guard(&mut env, (), |_| Ok(app(at)?.head(to)))
+}
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_orthoearth_globe_Native_follow(mut env: JNIEnv, _: JClass, at: jlong, how: jint) {
+    guard(&mut env, (), |_| Ok(app(at)?.follow(how)))
+}
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_orthoearth_globe_Native_following(mut env: JNIEnv, _: JClass, at: jlong) -> jint {
+    guard(&mut env, 0, |_| Ok(app(at)?.following()))
+}
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_orthoearth_globe_Native_track(mut env: JNIEnv, _: JClass, at: jlong, what: jint) {
+    guard(&mut env, (), |_| Ok(app(at)?.track(what)))
+}
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_orthoearth_globe_Native_trackFile(mut env: JNIEnv, _: JClass, at: jlong, path: JString) {
+    guard(&mut env, (), |env| {
+        let path: String = env.get_string(&path).map_err(|e| e.to_string())?.into();
+        Ok(app(at)?.track_file(&path))
+    })
+}
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_orthoearth_globe_Native_gpx(mut env: JNIEnv, _: JClass, at: jlong) -> jstring {
+    guard(&mut env, std::ptr::null_mut(), |env| {
+        let t = app(at)?.globe.here.track.gpx();
+        Ok(env.new_string(t).map_err(|e| e.to_string())?.into_raw())
     })
 }
 /// GPU のメモリ：使っている分と、まとめて確保してある分（MB）

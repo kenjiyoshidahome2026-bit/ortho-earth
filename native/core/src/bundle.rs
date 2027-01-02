@@ -202,7 +202,18 @@ pub fn whole(at: &str, file: &str, keep: Option<&Arc<Keep>>) -> Res<Vec<u8>> {
     let src = Source::new(at, keep);
     let b = match &src.place {
         Place::Dir(d) => std::fs::read(d.join(file)).map_err(err)?,
-        Place::Web { base, .. } => src.latest(&format!("{base}{file}"), "")?.0,
+        Place::Web { base, .. } => {
+            let url = format!("{base}{file}");
+            match keep.filter(|k| !k.alone).and_then(|k| k.get(&url)) {
+                // 控えが在れば返事を待たない。新しい物は裏で取り、次に開いた時に使う
+                Some(b) => {
+                    let later = move || drop(src.latest(&url, ""));
+                    let _ = std::thread::Builder::new().name("fresh".into()).spawn(later);
+                    b
+                }
+                None => src.latest(&url, "")?.0,
+            }
+        }
     };
     if b.starts_with(&[0x1f, 0x8b]) { gunzip(&b) } else { Ok(b) }
 }

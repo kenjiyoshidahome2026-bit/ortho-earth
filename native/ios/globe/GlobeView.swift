@@ -27,6 +27,8 @@ public struct GlobeSources {
 		return (one + buildings.map { ("buildings", $0) } + kept).compactMap { k, v in v.map { "\(k)=\($0)" } }.joined(separator: "\n")
 	}
 }
+/// 地図の追いかけ方：追いかけない・現在地を真ん中に・さらに向いている方を上に
+public enum GlobeFollow: Int32 { case off, place, heading }
 /// 絵の質と速さの加減。意味と初めの値は Android の Tune と同じ
 public struct GlobeTune {
 	public var samples = 4, aniso = 8, roads = 5, most = 400_000, fps = 60
@@ -90,6 +92,36 @@ public final class GlobeView: UIView {
 	}
 
 	public func look(_ v: GlobeSpot) { painter.run { [painter] in painter.look(v) } }
+	// ───────── 現在地と跡（HereFeed が使う。自分で位置を渡してもよい） ─────────
+	/// 追いかけ方が変わった（描く糸から）。指で地図を引っ張ると off になる
+	public var onFollow: ((GlobeFollow) -> Void)? {
+		get { painter.onFollow }
+		set { painter.run { [painter] in painter.onFollow = newValue } }
+	}
+	/// 現在地。accuracy＝誤差の半径（m）・time＝1970 年からの秒
+	public func here(lon: Double, lat: Double, accuracy: Double, time: Double) { painter.soon { ortho_here($0, lon, lat, accuracy, time) } }
+	/// 現在地が分からなくなった・見せるのをやめた
+	public func lost() {
+		painter.soon {
+			ortho_here($0, 0, 0, -1, 0)
+			ortho_head($0, .nan)
+		}
+	}
+	/// 向き（度・北が 0・時計回り）
+	public func head(_ to: Double) { painter.soon { ortho_head($0, to) } }
+	public func follow(_ how: GlobeFollow) {
+		painter.soon { [painter] in
+			ortho_follow($0, how.rawValue)
+			painter.tell($0)
+		}
+	}
+	/// 歩いた跡を file へ記録する（在れば続きから）。file は端末の中だけ＝どこへも送らない
+	public func track(_ file: URL) { painter.soon { ortho_track_file($0, file.path) } }
+	public func record(_ on: Bool) { painter.soon { ortho_track($0, on ? 1 : 0) } }
+	/// 跡を、ファイルごと消す
+	public func clearTrack() { painter.soon { ortho_track($0, 2) } }
+	/// 跡を GPX（他の地図アプリで読める形）で、描く糸から渡す
+	public func gpx(_ to: @escaping (String) -> Void) { painter.soon { [painter] core in to(painter.whole { ortho_gpx(core, $0, $1) }) } }
 	/// 測った値を、描く糸から渡す。memory＝GPU のメモリも数える（手間が掛かる）
 	public func stats(memory: Bool = false, _ to: @escaping (String) -> Void) { painter.run { [painter] in if let s = painter.stats(memory) { to(s) } } }
 
@@ -146,12 +178,16 @@ private final class Painter: Thread, @unchecked Sendable {
 	var layer: CAMetalLayer?
 	var onFrame: ((Double, Bool) -> Void)?
 	var onError: ((String) -> Void)?
+	var onFollow: ((GlobeFollow) -> Void)?
 	// ここから描く糸だけが触る（loop は ready の後なら、どこから読んでもよい）
 	private var core: OpaquePointer?
 	private var link: CADisplayLink?
 	private var loop: CFRunLoop!
 	private var size: (UInt32, UInt32) = (0, 0)
 	private var shown = false, closed = false
+	private var following = GlobeFollow.off
+	/// 芯が開く前に頼まれた事は、開いてからする
+	private var waiting: [(OpaquePointer) -> Void] = []
 	private let ready = DispatchSemaphore(value: 0)
 
 	init(sources: GlobeSources, start: GlobeSpot, tune: GlobeTune, scale: Double) {
@@ -178,6 +214,26 @@ private final class Painter: Thread, @unchecked Sendable {
 	func run(_ what: @escaping () -> Void) {
 		CFRunLoopPerformBlock(loop, CFRunLoopMode.commonModes.rawValue, what)
 		CFRunLoopWakeUp(loop)
+	}
+	func soon(_ what: @escaping (OpaquePointer) -> Void) {
+		run { [self] in
+			if let core { what(core) } else if !closed { waiting.append(what) }
+		}
+	}
+	func tell(_ core: OpaquePointer) {
+		guard let now = GlobeFollow(rawValue: ortho_following(core)), now != following else { return }
+		following = now
+		onFollow?(now)
+	}
+	/// 長さの決まらない文を、全部読む
+	func whole(_ from: (UnsafeMutablePointer<CChar>, Int) -> Int) -> String {
+		var room = [CChar](repeating: 0, count: 1 << 16)
+		let n = room.withUnsafeMutableBufferPointer { from($0.baseAddress!, $0.count) }
+		if n >= room.count {
+			room = [CChar](repeating: 0, count: n + 1)
+			_ = room.withUnsafeMutableBufferPointer { from($0.baseAddress!, $0.count) }
+		}
+		return String(cString: room)
 	}
 	/// 済むまで待つ
 	func wait(_ what: @escaping (Painter) -> Void) {
@@ -224,6 +280,8 @@ private final class Painter: Thread, @unchecked Sendable {
 			}
 			guard core != nil else { return fail() }
 			warm()
+			if let core { waiting.forEach { $0(core) } }
+			waiting = []
 		}
 		size = (w, h)
 		shown = true
@@ -241,7 +299,9 @@ private final class Painter: Thread, @unchecked Sendable {
 	func look(_ v: GlobeSpot) { if let core { ortho_look(core, v.raw) } }
 	func held(_ on: Bool) { if let core { ortho_held(core, on) } }
 	func gesture(_ a: (Double, Double), _ b: (Double, Double), _ scale: Double, _ turn: Double, _ tilt: Double) {
-		if let core { ortho_gesture(core, a.0, a.1, b.0, b.1, scale, turn, tilt) }
+		guard let core else { return }
+		ortho_gesture(core, a.0, a.1, b.0, b.1, scale, turn, tilt)
+		tell(core)
 	}
 	func stats(_ memory: Bool) -> String? {
 		guard let core else { return nil }

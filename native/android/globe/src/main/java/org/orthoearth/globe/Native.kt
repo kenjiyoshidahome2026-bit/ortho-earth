@@ -18,6 +18,13 @@ internal object Native {
 	@JvmStatic external fun held(at: Long, held: Boolean)
 	@JvmStatic external fun hot(at: Long, hot: Boolean)
 	@JvmStatic external fun look(at: Long, lon: Double, lat: Double, zoom: Double, pitch: Double, bearing: Double)
+	@JvmStatic external fun here(at: Long, lon: Double, lat: Double, accuracy: Double, time: Double)
+	@JvmStatic external fun head(at: Long, to: Double)
+	@JvmStatic external fun follow(at: Long, how: Int)
+	@JvmStatic external fun following(at: Long): Int
+	@JvmStatic external fun track(at: Long, what: Int)
+	@JvmStatic external fun trackFile(at: Long, path: String)
+	@JvmStatic external fun gpx(at: Long): String
 	@JvmStatic external fun stats(at: Long): String
 	@JvmStatic external fun memory(at: Long): String
 }

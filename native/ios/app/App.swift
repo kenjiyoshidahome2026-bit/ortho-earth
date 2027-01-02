@@ -17,11 +17,14 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
 
 /// 試作の画面：地球儀・測った値・出典。
 /// 起動の引数：-view 14/35.68/139.77/50/20（zoom/緯度/経度/傾き/方位）・-web YES（Web 版の ?bench=1 と同じ場面で測る）・-bench YES（決まった道を動かして測る）
-/// -lang ja（local＝土地の名前・none＝出さない）・-samples 1・-aniso 2・-lean NO・-roads 1・-budget 200（MB）・-far 0・-trim NO・-thin 0・-small 0・-most 500000・-ease NO・-fps 120・-signs NO・-keep 0（見た所を端末に控えない）・-alone YES（控えだけで描く）で加減を変える
+/// -lang ja（local＝土地の名前・none＝出さない）・-samples 1・-aniso 2・-lean NO・-roads 1・-budget 200（MB）・-far 0・-trim NO・-thin 0・-small 0・-most 500000・-ease NO・-fps 120・-signs NO・-keep 0（見た所を端末に控えない）・-alone YES（控えだけで描く）・-walk YES（歩いたふりをして、跡と追いかけを見る）で加減を変える
 final class Main: UIViewController {
 	private var globe: GlobeView!
 	private let words = Main.label(), credit = Main.label()
 	private var bench: Bench?
+	private var feed: HereFeed?
+	private var way = GlobeFollow.off, recording = false
+	private let spot = Main.button("現在地"), pen = Main.button("記録")
 
 	override var prefersStatusBarHidden: Bool { true }
 	override func loadView() {
@@ -64,7 +67,78 @@ final class Main: UIViewController {
 		if let plan {
 			print("ortho-bench tune \(t)")
 			bench = Bench(globe, plan) { [words] line in DispatchQueue.main.async { words.text = (words.text ?? "") + line + "\n" } }
-		} else { watch() }
+		} else {
+			watch()
+			walk()
+			if args.bool(forKey: "walk") { pretend(start) }
+		}
+	}
+	/// 位置の許可なしで確かめる：start から北東へ、1 秒に 1.4 m ずつ歩いたふりをする
+	private func pretend(_ start: GlobeSpot) {
+		var n = 0.0
+		globe.record(true)
+		globe.follow(.heading)
+		Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak globe] _ in
+			n += 1
+			globe?.here(lon: start.lon + n * 1.1e-5, lat: start.lat + n * 9e-6, accuracy: 8, time: Date().timeIntervalSince1970)
+			globe?.head(45 + 20 * sin(n / 5))
+		}
+	}
+	/// 現在地（押すたびに：真ん中に → 向いている方を上に → やめる）と、跡の記録。長押しで跡を消す・GPX で渡す
+	private func walk() {
+		feed = HereFeed(globe)
+		// 歩いたふりの跡は残さない
+		if !UserDefaults.standard.bool(forKey: "walk") { globe.track(FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("track.txt")) }
+		globe.onFollow = { [weak self] now in DispatchQueue.main.async { self?.way = now; self?.show() } }
+		spot.addAction(UIAction { [weak self] _ in
+			guard let self else { return }
+			feed?.start()
+			globe.follow(way == .off ? .place : way == .place ? .heading : .off)
+		}, for: .touchUpInside)
+		pen.addAction(UIAction { [weak self] _ in
+			guard let self else { return }
+			recording.toggle()
+			if recording { feed?.start() }
+			globe.record(recording)
+			show()
+		}, for: .touchUpInside)
+		pen.menu = UIMenu(children: [
+			UIAction(title: "GPX で渡す") { [weak self] _ in self?.share() },
+			UIAction(title: "跡を消す", attributes: .destructive) { [weak self] _ in self?.globe.clearTrack() },
+		])
+		let row = UIStackView(arrangedSubviews: [spot, pen])
+		row.spacing = 8
+		row.translatesAutoresizingMaskIntoConstraints = false
+		view.addSubview(row)
+		NSLayoutConstraint.activate([
+			row.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 8),
+			row.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -28),
+		])
+		show()
+	}
+	private func show() {
+		spot.configuration?.title = way == .off ? "現在地" : way == .place ? "追いかけ中" : "向きを上に"
+		pen.configuration?.title = recording ? "記録中" : "記録"
+		pen.configuration?.baseBackgroundColor = recording ? .systemRed : .systemBlue
+		feed?.fine = way != .off || recording
+	}
+	private func share() {
+		globe.gpx { [weak self] text in
+			let to = FileManager.default.temporaryDirectory.appendingPathComponent("track.gpx")
+			guard (try? text.write(to: to, atomically: true, encoding: .utf8)) != nil else { return }
+			DispatchQueue.main.async {
+				guard let self else { return }
+				let sheet = UIActivityViewController(activityItems: [to], applicationActivities: nil)
+				sheet.popoverPresentationController?.sourceView = self.pen
+				self.present(sheet, animated: true)
+			}
+		}
+	}
+	private static func button(_ title: String) -> UIButton {
+		var c = UIButton.Configuration.filled()
+		c.title = title
+		c.cornerStyle = .capsule
+		return UIButton(configuration: c)
 	}
 	/// ふだん：続けて描いたコマの間隔を、1 秒ごとに見せる
 	private func watch() {

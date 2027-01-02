@@ -375,6 +375,11 @@ impl Cull {
     pub fn outside(&self, p: V3, r: f64) -> bool {
         self.planes.iter().any(|&n| dot(n, p) < -r)
     }
+    /// 点が地平線の向こうか（画面の外でも調べる）
+    pub fn beyond(&self, c: V3) -> bool {
+        let top = len(c);
+        len(sub(c, self.pos)) > self.horizon + (top * top - self.low * self.low).max(0.0).sqrt()
+    }
     pub fn hidden(&self, c: V3, r: f64) -> bool {
         let p = sub(c, self.pos);
         if self.outside(p, r) {

@@ -6,6 +6,7 @@ pub mod data;
 pub mod gpu;
 pub mod glide;
 pub mod ground;
+pub mod here;
 pub mod host;
 pub mod hpxd;
 pub mod keep;
@@ -75,7 +76,11 @@ pub struct Globe {
     held: bool,
     /// 前のコマで持っていた地面と建物の量（増減したら、地名の隠れ方を調べ直す）
     held_bytes: (u64, u64),
+    /// 跡の高さを読んだ時の、地面の量
+    heard: u64,
     glide: glide::Glide,
+    /// 現在地と、歩いた跡
+    pub here: here::Here,
     /// 重い時、動いている間だけ縁のなめらかさを切る
     pub ease: bool,
     /// 端末が熱い。ease なら、動いている間は初めから軽く描く
@@ -128,7 +133,7 @@ impl Globe {
         let towns = if o.small > 0.0 { Towns::new(data.clone(), gpu.loader(), o.most, arrived.clone()) } else { None };
         let labels = names.and_then(|(lang, ink)| Labels::new(data.clone(), lang, ink, o.dpr, o.signs, arrived.clone()));
         let tiles = Tiles::new(data, gpu.loader(), o.dpr, o.workers, o.budget, o.far, o.bake, arrived);
-        Ok(Globe { camera: Camera::new(view), gpu, tiles, towns, labels, small: o.small, dpr: o.dpr, attribution, problems, keep, held: false, held_bytes: (0, 0), glide: Default::default(), ease: false, hot: false, staying: true, last: None, pace: Pace::default(), spent: [0.0; 4] })
+        Ok(Globe { camera: Camera::new(view), gpu, tiles, towns, labels, small: o.small, dpr: o.dpr, attribution, problems, keep, held: false, held_bytes: (0, 0), heard: 0, glide: Default::default(), here: Default::default(), ease: false, hot: false, staying: true, last: None, pace: Pace::default(), spent: [0.0; 4] })
     }
     /// この眺めにする
     pub fn look(&mut self, view: View) {
@@ -138,8 +143,19 @@ impl Globe {
     }
     /// 指の動き（画面の目盛り px）。camera の gesture と同じ
     pub fn gesture(&mut self, from: (f64, f64), to: (f64, f64), scale: f64, turn: f64) {
+        let one = scale == 1.0 && turn == 0.0;
+        if self.here.following() != here::Follow::Off {
+            let v = self.camera.view;
+            if !one {
+                // 追いかけたまま、真ん中を動かさずに寄り引きと回転だけをする
+                return self.camera.set(View { zoom: v.zoom + scale.max(1e-3).log2(), bearing: v.bearing - turn, ..v });
+            }
+            if self.here.resist((to.0 - from.0).hypot(to.1 - from.1)) {
+                return;
+            }
+        }
         self.staying = false;
-        if scale == 1.0 && turn == 0.0 {
+        if one {
             self.glide.track(std::time::Instant::now(), to.0 - from.0, to.1 - from.1);
         } else {
             self.glide.stop();
@@ -154,7 +170,10 @@ impl Globe {
     /// 指が触れている。離すと、動かしていた向きへ少し滑る
     pub fn hold(&mut self, on: bool) {
         match on {
-            true => self.glide.stop(),
+            true => {
+                self.glide.stop();
+                self.here.touch();
+            }
             false => self.glide.release(std::time::Instant::now()),
         }
         self.held = on;
@@ -173,6 +192,11 @@ impl Globe {
         (self.camera.w, self.camera.h) = (size.0 as f64 / self.dpr, size.1 as f64 / self.dpr);
         if let Some((dx, dy)) = self.glide.step(std::time::Instant::now()) {
             self.camera.slide(dx, dy);
+        }
+        let step = self.here.step(std::time::Instant::now(), &mut self.camera);
+        if step.led {
+            self.staying = true;
+            self.glide.stop();
         }
         if !self.held {
             let t = &self.tiles;
@@ -193,7 +217,7 @@ impl Globe {
         let moving = now - since < REST;
         let late = self.pace.tick(now, moving);
         self.gpu.light = self.ease && moving && (self.hot || late || self.gpu.light && !self.pace.calm());
-        let more = more || self.glide.running() || self.gpu.light; // 止まったら、きれいな絵で描き直す
+        let more = more || step.moving || self.glide.running() || self.gpu.light; // 止まったら、きれいな絵で描き直す
         let (lon, lat, h) = math::to_lon_lat(eye.pos);
         let clearance = (h - self.tiles.height_at(lon, lat)).max(1.0);
         let picked = self.tiles.pick(&eye, self.camera.view.zoom, clearance);
@@ -205,7 +229,14 @@ impl Globe {
         let chosen = lap();
         let (view, t, towns) = (self.camera.view, &self.tiles, &self.towns);
         let top = |lon, lat, d| towns.as_ref().map_or(0.0, |t| t.top_at(lon, lat, d, &rule));
-        let (stamps, fading) = self.labels.as_mut().map_or_else(Default::default, |l| l.place(&mut self.gpu, &eye, view, &ids, |lon, lat| t.height_at(lon, lat), top));
+        let (mut stamps, fading) = self.labels.as_mut().map_or_else(Default::default, |l| l.place(&mut self.gpu, &eye, view, &ids, |lon, lat| t.height_at(lon, lat), top));
+        if self.held_bytes.0 != self.heard {
+            self.heard = self.held_bytes.0;
+            self.here.track.stir();
+        }
+        let reading = self.here.track.settle(|lon, lat| t.height_at(lon, lat));
+        let (marks, mut dots) = self.here.draw(now, &eye, self.dpr, |lon, lat| t.height_at(lon, lat));
+        stamps.append(&mut dots);
         let named = lap();
         let reach = (meters_per_pixel(0.0) * eye.focal).log2();
         let spheres: Vec<_> = picked.items.iter().map(|&(id, _)| self.tiles.sphere(id)).collect();
@@ -222,9 +253,9 @@ impl Globe {
             })
             .collect();
         let lots = lots.into_iter().map(|l| (self.towns.as_ref().unwrap().mesh(l.id), l)).map(|(m, l)| (l, m)).collect();
-        self.gpu.draw(to, size, &eye, &items, &(rule, lots), &stamps, clearance, last_zoom(style::style().green_order - 1, self.dpr));
+        self.gpu.draw(to, size, &eye, &items, &(rule, lots), &marks, &stamps, clearance, last_zoom(style::style().green_order - 1, self.dpr));
         self.spent = [landed, chosen, named, lap()];
-        more || growing || fading
+        more || growing || fading || reading
     }
     /// 建物の様子
     pub fn town_stats(&self) -> buildings::Stats {

@@ -30,6 +30,17 @@ void ortho_gesture(Ortho *_Nonnull at, double x0, double y0, double x1, double y
 void ortho_held(Ortho *_Nonnull at, bool held);
 void ortho_look(Ortho *_Nonnull at, OrthoView view);
 void ortho_hot(Ortho *_Nonnull at, bool hot);
+/// 現在地。accuracy が負＝分からなくなった・time＝1970 年からの秒
+void ortho_here(Ortho *_Nonnull at, double lon, double lat, double accuracy, double time);
+/// 向き（度・北が 0・時計回り）
+void ortho_head(Ortho *_Nonnull at, double to);
+/// 0＝追いかけない・1＝現在地を真ん中に・2＝向いている方を上に
+void ortho_follow(Ortho *_Nonnull at, int32_t how);
+int32_t ortho_following(Ortho *_Nonnull at);
+/// 跡：0＝記録を止める・1＝記録する・2＝消す
+void ortho_track(Ortho *_Nonnull at, int32_t what);
+void ortho_track_file(Ortho *_Nonnull at, const char *_Nonnull path);
+size_t ortho_gpx(Ortho *_Nonnull at, char *_Nonnull to, size_t room);
 size_t ortho_stats(Ortho *_Nonnull at, bool memory, char *_Nonnull to, size_t room);
 /// この糸で最後に起きた失敗の訳
 size_t ortho_error(char *_Nonnull to, size_t room);

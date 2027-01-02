@@ -1,6 +1,9 @@
 package org.orthoearth.app
 
+import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.os.Debug
@@ -8,11 +11,15 @@ import android.util.Log
 import android.view.Gravity
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
+import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import java.io.File
 import java.util.Locale
+import org.orthoearth.globe.Follow
 import org.orthoearth.globe.GlobeView
+import org.orthoearth.globe.HereFeed
 import org.orthoearth.globe.Sources
 import org.orthoearth.globe.Tune
 import org.orthoearth.globe.View
@@ -23,6 +30,7 @@ import org.orthoearth.globe.View
  * --ez web true＝Web 版の ?bench=1 と同じ場面・同じ動きで測る（影と夜の場面は無い）。
  * --es lang ja＝地名の言語（local＝土地の名前・none＝出さない）。
  * --ei keep 0＝見た所を端末に控えない（300＝上限の MB）・--ez alone true＝通信をせず、控えた物だけで描く。
+ * --ez walk true＝歩いたふりをして、跡と追いかけを見る（位置の許可は要らない）。
  * --ez signs false＝道路番号の標識を出さない。
  * --ez still true＝決まった眺めで止まって測る。--ei samples 1・--ei aniso 2・--ez lean false・--ei roads 1・--ei budget 200（MB）・--ef far 0・--ez trim false・--ef thin 0・--ef small 0・--ei most 500000・--ez ease false・--ei fps 0で加減を変える
  */
@@ -69,7 +77,94 @@ class MainActivity : Activity() {
 		setContentView(box)
 		globe.onError = { e -> runOnUiThread { words.text = "止まりました：${e.message}" } }
 		if (bench || still || web) Log.i("ortho-bench", "tune $tune")
-		if (web) web() else if (still) still() else if (bench) bench() else watch()
+		if (web) web() else if (still) still() else if (bench) bench() else {
+			watch()
+			walk(box)
+			if (intent.getBooleanExtra("walk", false)) pretend(start)
+		}
+	}
+	private var feed: HereFeed? = null
+	private lateinit var spot: Button
+	private lateinit var pen: Button
+	private var way = Follow.Off
+	private var recording = false
+	/** 許可の答えを待っている事 */
+	private var asked: (() -> Unit)? = null
+	/** 現在地（押すたびに：真ん中に → 向いている方を上に → やめる）と、跡の記録。長押しで跡を消す・GPX で渡す */
+	private fun walk(box: FrameLayout) {
+		val feed = HereFeed(this, globe).also { this.feed = it }
+		// 歩いたふりの跡は残さない
+		if (!intent.getBooleanExtra("walk", false)) globe.track(File(filesDir, "track.txt"))
+		globe.onFollow = { now -> runOnUiThread { way = now; show() } }
+		spot = Button(this).apply { setOnClickListener { begin { globe.follow(if (way == Follow.Off) Follow.Place else if (way == Follow.Place) Follow.Heading else Follow.Off) } } }
+		pen = Button(this).apply {
+			setOnClickListener {
+				begin {
+					recording = !recording
+					globe.record(recording)
+					show()
+				}
+			}
+			setOnLongClickListener {
+				AlertDialog.Builder(this@MainActivity).setItems(arrayOf("GPX で渡す", "跡を消す")) { _, n -> if (n == 0) share() else globe.clearTrack() }.show()
+				true
+			}
+		}
+		val row = LinearLayout(this)
+		row.addView(spot)
+		row.addView(pen)
+		row.layoutParams = FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.START)
+		row.setOnApplyWindowInsetsListener { v, i -> v.translationY = -i.systemWindowInsetBottom.toFloat() - 48; i }
+		box.addView(row)
+		feed.fine = false
+		show()
+	}
+	/** 位置の許可なしで確かめる：start から北東へ、1 秒に 1.4 m ずつ歩いたふりをする */
+	private fun pretend(start: View) {
+		var n = 0
+		globe.record(true)
+		globe.follow(Follow.Heading)
+		val step = object : Runnable {
+			override fun run() {
+				if (isDestroyed) return
+				n++
+				globe.here(start.lon + n * 1.1e-5, start.lat + n * 9e-6, 8.0, System.currentTimeMillis() / 1000.0)
+				globe.head(45 + 20 * Math.sin(n / 5.0))
+				words.postDelayed(this, 1000)
+			}
+		}
+		words.post(step)
+	}
+	private fun show() {
+		spot.text = when (way) { Follow.Off -> "現在地"; Follow.Place -> "追いかけ中"; Follow.Heading -> "向きを上に" }
+		pen.text = if (recording) "記録中" else "記録"
+		feed?.fine = way != Follow.Off || recording
+	}
+	/** 位置を測り始めてから what をする。許可が無ければ、先に頼む */
+	private fun begin(what: () -> Unit) {
+		if (feed?.start() == true) return what()
+		asked = what
+		requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 1)
+	}
+	override fun onRequestPermissionsResult(code: Int, names: Array<out String>, got: IntArray) {
+		super.onRequestPermissionsResult(code, names, got)
+		if (feed?.start() == true) asked?.invoke()
+		asked = null
+	}
+	/** 止めていた間だけ、戻った時に測り直す */
+	private var paused = false
+	override fun onStart() {
+		super.onStart()
+		if (paused) feed?.start()
+		paused = false
+	}
+	override fun onStop() {
+		paused = feed?.stop() == true
+		super.onStop()
+	}
+	/** 他のアプリへ、文として渡す */
+	private fun share() = globe.gpx { t ->
+		runOnUiThread { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/gpx+xml").putExtra(Intent.EXTRA_TEXT, t), null)) }
 	}
 	override fun onDestroy() {
 		globe.close()

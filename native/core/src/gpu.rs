@@ -142,6 +142,8 @@ pub struct Gpu {
     lots: Buffer,
     sky: [RenderPipeline; 2],
     label: [RenderPipeline; 2],
+    here: [[RenderPipeline; 2]; 2],
+    marks: Buffer,
     sheet: Sheet,
     targets: [Option<Targets>; 2],
     copies: Vec<Copies>,
@@ -182,6 +184,14 @@ impl Stamp {
         let e = r * 2.0 + 2.0;
         Stamp { rect: [x, y, 1.0, 0.0], uv: [0.0; 4], ink: [c[0], c[1], c[2], 255], halo: [0; 4], size: [e, e, r, alpha], scale: [0.0; 2] }
     }
+}
+/// 現在地の面と線の頂点（here.wgsl）
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Corner2 {
+    pub at: [f32; 3],
+    pub local: [f32; 4],
+    pub color: [u8; 4],
 }
 /// 字の版の 1 辺と、帯の高さ（画素）。一杯になったら、使っていない帯から空ける
 const SHEET: u32 = 2048;
@@ -383,11 +393,12 @@ impl Gpu {
         let segment = [attr(0, 0, Float32x3), attr(1, 12, Float32x3), attr(2, 24, Float32x4)];
         let shift = [attr(3, 0, Float32x4), attr(4, 16, Float32x3)];
         let buffer = |array_stride, step_mode, attributes| Some(VertexBufferLayout { array_stride, step_mode, attributes });
-        let pipe = |code: &str, layouts: &[Option<&BindGroupLayout>], buffers: &[Option<VertexBufferLayout>], solid: bool, line: Option<PrimitiveTopology>| {
+        let pipe = |code: &str, layouts: &[Option<&BindGroupLayout>], buffers: &[Option<VertexBufferLayout>], solid: bool, line: Option<PrimitiveTopology>, mark: Option<CompareFunction>| {
             let code = if tune.lean { lean(code) } else { code.to_string() };
             let module = device.create_shader_module(ShaderModuleDescriptor { label: None, source: ShaderSource::Wgsl(code.into()) });
             let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: layouts, immediate_size: 0 });
             let face = match (solid, line) {
+                _ if mark.is_some() => StencilFaceState::IGNORE, // 現在地と跡はタイルをまたぐ
                 // 何かに隠れた画素にも印を付ける＝そこへ下敷きが出ない
                 (true, Some(_)) => StencilFaceState::IGNORE, // 建物
                 (true, _) => StencilFaceState { compare: CompareFunction::GreaterEqual, pass_op: StencilOperation::Replace, depth_fail_op: StencilOperation::Replace, fail_op: StencilOperation::Keep },
@@ -408,7 +419,7 @@ impl Gpu {
                 depth_stencil: Some(DepthStencilState {
                     format: depth_format,
                     depth_write_enabled: Some(solid),
-                    depth_compare: Some(if solid { CompareFunction::Greater } else { CompareFunction::GreaterEqual }),
+                    depth_compare: Some(mark.unwrap_or(if solid { CompareFunction::Greater } else { CompareFunction::GreaterEqual })),
                     stencil: StencilState { front: face, back: face, read_mask: 255, write_mask: 255 },
                     bias: Default::default(),
                 }),
@@ -435,6 +446,7 @@ impl Gpu {
             &[buffer(size_of::<Vertex>() as u64, Each, &corner), buffer(32, Instance, &place)],
             true,
             None,
+            None,
         );
         // offsets の歩幅 0＝1 枚のタイルの線分は、どれも同じ差を読む
         let mut code = include_str!("../shaders/road.wgsl").to_string();
@@ -453,10 +465,10 @@ impl Gpu {
                 code = code.replace(a, b);
             }
             let layouts = [Some(&frame_layout), Some(&kind_layout), Some(&line_layout)];
-            pipe(&code, &layouts, &[None, buffer(0, Instance, &shift)], false, Some(PrimitiveTopology::TriangleList))
+            pipe(&code, &layouts, &[None, buffer(0, Instance, &shift)], false, Some(PrimitiveTopology::TriangleList), None)
         } else {
             let buffers = [buffer(size_of::<Segment>() as u64, Instance, &segment), buffer(0, Instance, &shift)];
-            pipe(code, &[Some(&frame_layout), Some(&kind_layout)], &buffers, false, Some(PrimitiveTopology::TriangleStrip))
+            pipe(code, &[Some(&frame_layout), Some(&kind_layout)], &buffers, false, Some(PrimitiveTopology::TriangleStrip), None)
         };
         let corner = vertex_attr_array![0 => Sint16x4, 1 => Float32];
         let lot = vertex_attr_array![2 => Float32x4, 3 => Float32x4];
@@ -467,10 +479,18 @@ impl Gpu {
             &[buffer(size_of::<Corner>() as u64, Each, &corner), buffer(32, Instance, &lot)],
             true,
             Some(PrimitiveTopology::TriangleList),
+            None,
         );
         let rule = device.create_buffer(&BufferDescriptor { label: None, size: 16, usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST, mapped_at_creation: false });
         let rule_group = bind(&device, &rule_layout, &[rule.as_entire_binding()]);
-        let sky = pipe(include_str!("../shaders/sky.wgsl"), &[Some(&frame_layout)], &[], false, None);
+        let sky = pipe(include_str!("../shaders/sky.wgsl"), &[Some(&frame_layout)], &[], false, None, None);
+
+        let mark = vertex_attr_array![0 => Float32x3, 1 => Float32x4, 2 => Unorm8x4];
+        // [見える所, 何かに隠れた所（薄く透かす）]
+        let here = [(CompareFunction::GreaterEqual, "return shown(v);"), (CompareFunction::Less, "return behind(v);")].map(|(when, how)| {
+            let code = concat!(include_str!("../shaders/common.wgsl"), include_str!("here.wgsl")).replace("return shown(v);", how);
+            pipe(&code, &[Some(&frame_layout)], &[buffer(size_of::<Corner2>() as u64, Each, &mark)], false, Some(PrimitiveTopology::TriangleList), Some(when))
+        });
 
         let sheet_layout = layout(&[(fs, picture), (fs, smooth)]);
         let label = {
@@ -535,6 +555,7 @@ impl Gpu {
         // 三角形の並びの順まで、帯（triangle-strip）と同じ＝1 つ目の頂点から取る値（flat）が変わらない
         let quads: Vec<u16> = (0..RUN).flat_map(|q| [0, 1, 2, 1, 3, 2].map(|i| (q * 4 + i) as u16)).collect();
         let quads = device.create_buffer_init(&util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&quads), usage: BufferUsages::INDEX });
+        let marks = marks(&device, 64);
         let (offsets, lots) = (offsets(&device, 256), offsets(&device, 64));
         let clock = device.features().contains(Features::TIMESTAMP_QUERY).then(|| {
             let buf = |usage| device.create_buffer(&BufferDescriptor { label: None, size: 16, usage, mapped_at_creation: false });
@@ -547,7 +568,7 @@ impl Gpu {
                 period: queue.get_timestamp_period(),
             }
         });
-        Gpu { device, queue, samples, light: false, roads: tune.roads, thin: tune.thin.abs() as f64, line_layout, quads, load: (0, 0), depth_format, frame, frame_group, kinds, offsets, grid, grid_count, sampler, pic_layout, blank, ground, road, town, label, sheet, rule, rule_group, lots, sky, targets: [None, None], copies: vec![], clock }
+        Gpu { device, queue, samples, light: false, roads: tune.roads, thin: tune.thin.abs() as f64, line_layout, quads, load: (0, 0), depth_format, frame, frame_group, kinds, offsets, grid, grid_count, sampler, pic_layout, blank, ground, road, town, label, here, marks, sheet, rule, rule_group, lots, sky, targets: [None, None], copies: vec![], clock }
     }
     /// 直近に測れた、GPU が 1 コマを描いた時間（ms）。測れない端末では 0
     pub fn gpu_ms(&self) -> f64 {
@@ -591,7 +612,7 @@ impl Gpu {
     pub fn queue_copies(&mut self, c: Copies) {
         self.copies.push(c);
     }
-    pub fn draw(&mut self, to: &TextureView, size: (u32, u32), eye: &Eye, items: &[Item], towns: &(Rule, Vec<(Lot, &TownMesh)>), labels: &[Stamp], clearance: f64, green: f64) {
+    pub fn draw(&mut self, to: &TextureView, size: (u32, u32), eye: &Eye, items: &[Item], towns: &(Rule, Vec<(Lot, &TownMesh)>), marks: &[Corner2], labels: &[Stamp], clearance: f64, green: f64) {
         self.sheet.clock += 1;
         if !labels.is_empty() {
             let scale = [2.0 / size.0 as f32, 2.0 / size.1 as f32];
@@ -600,6 +621,12 @@ impl Gpu {
                 self.sheet.stamps = stamps(&self.device, all.len().next_power_of_two());
             }
             self.queue.write_buffer(&self.sheet.stamps, 0, bytemuck::cast_slice(&all));
+        }
+        if !marks.is_empty() {
+            if size_of_val(marks) > self.marks.size() as usize {
+                self.marks = self::marks(&self.device, marks.len().next_power_of_two());
+            }
+            self.queue.write_buffer(&self.marks, 0, bytemuck::cast_slice(marks));
         }
         let (rule, towns) = towns;
         self.queue.write_buffer(&self.rule, 0, bytemuck::cast_slice(&[rule.per, rule.range, rule.plain, UNIT as f32]));
@@ -731,6 +758,13 @@ impl Gpu {
             }
             p.set_pipeline(&self.sky[self.light as usize]);
             p.draw(0..3, 0..1);
+            if !marks.is_empty() {
+                p.set_vertex_buffer(0, self.marks.slice(..));
+                for h in &self.here {
+                    p.set_pipeline(&h[self.light as usize]);
+                    p.draw(0..marks.len() as u32, 0..1);
+                }
+            }
             if !labels.is_empty() {
                 p.set_pipeline(&self.label[self.light as usize]);
                 p.set_bind_group(0, &self.sheet.group, &[]);
@@ -765,6 +799,9 @@ fn bind(d: &Device, layout: &BindGroupLayout, r: &[BindingResource]) -> BindGrou
 }
 fn offsets(d: &Device, n: usize) -> Buffer {
     d.create_buffer(&BufferDescriptor { label: None, size: n as u64 * 32, usage: BufferUsages::VERTEX | BufferUsages::COPY_DST, mapped_at_creation: false })
+}
+fn marks(d: &Device, n: usize) -> Buffer {
+    d.create_buffer(&BufferDescriptor { label: None, size: (n * size_of::<Corner2>()) as u64, usage: BufferUsages::VERTEX | BufferUsages::COPY_DST, mapped_at_creation: false })
 }
 fn stamps(d: &Device, n: usize) -> Buffer {
     d.create_buffer(&BufferDescriptor { label: None, size: (n * size_of::<Stamp>()) as u64, usage: BufferUsages::VERTEX | BufferUsages::COPY_DST, mapped_at_creation: false })

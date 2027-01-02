@@ -6,6 +6,8 @@
 	<string>Ortho Earth 試作</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>現在地を地図に表示し、歩いた跡を記録するために使います。位置は端末の中だけに置き、どこへも送りません。</string>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UIApplicationSceneManifest</key>

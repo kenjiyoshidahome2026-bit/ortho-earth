@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+	<!-- 現在地と跡。画面に出ている間だけ使う＝裏での許可は取らない -->
+	<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+	<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+	<uses-feature android:name="android.hardware.location" android:required="false" />
+	<uses-feature android:name="android.hardware.location.gps" android:required="false" />
 	<application android:label="Ortho Earth 試作" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false">
 		<!-- 試作だけ：重い所を測る道具（simpleperf）に見せる -->
 		<profileable android:shell="true" />

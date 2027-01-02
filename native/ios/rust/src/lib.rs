@@ -1,5 +1,6 @@
 //! Swift（ios/globe の ortho.h）から芯を呼ぶ橋。描くのも呼ぶのも、いつも同じ 1 本の糸（GlobeView の描く糸）。
 #![cfg(target_os = "ios")]
+use ortho_core::here::Fix;
 use ortho_core::host::{self, Window};
 use ortho_core::labels::{Ink, Inked};
 use ortho_core::{Options, camera::View, gpu};
@@ -166,6 +167,36 @@ extern "C" fn ortho_hot(at: *mut App, hot: bool) {
         app(at)?.globe.hot = hot;
         Ok(())
     })
+}
+/// 現在地。accuracy が負＝分からなくなった
+#[unsafe(no_mangle)]
+extern "C" fn ortho_here(at: *mut App, lon: f64, lat: f64, accuracy: f64, time: f64) {
+    guard((), || Ok(app(at)?.here((accuracy >= 0.0).then_some(Fix { lon, lat, accuracy, time }))))
+}
+#[unsafe(no_mangle)]
+extern "C" fn ortho_head(at: *mut App, to: f64) {
+    guard((), || Ok(app(at)?.head(to)))
+}
+#[unsafe(no_mangle)]
+extern "C" fn ortho_follow(at: *mut App, how: i32) {
+    guard((), || Ok(app(at)?.follow(how)))
+}
+#[unsafe(no_mangle)]
+extern "C" fn ortho_following(at: *mut App) -> i32 {
+    guard(0, || Ok(app(at)?.following()))
+}
+#[unsafe(no_mangle)]
+extern "C" fn ortho_track(at: *mut App, what: i32) {
+    guard((), || Ok(app(at)?.track(what)))
+}
+#[unsafe(no_mangle)]
+extern "C" fn ortho_track_file(at: *mut App, path: *const c_char) {
+    guard((), || Ok(app(at)?.track_file(&text(path))))
+}
+/// 跡を GPX で。返すのは元の長さ＝room が足りなければ、広げて呼び直す
+#[unsafe(no_mangle)]
+extern "C" fn ortho_gpx(at: *mut App, to: *mut c_char, room: usize) -> usize {
+    guard(0, || Ok(copy(&app(at)?.globe.here.track.gpx(), to, room)))
 }
 /// 今の視点と、測った値。memory＝GPU のメモリも足す（数えるのに手間が掛かる＝毎コマは呼ばない）
 #[unsafe(no_mangle)]

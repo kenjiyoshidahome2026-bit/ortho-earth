@@ -22,6 +22,8 @@ import kotlin.math.hypot
 /** 視点。zoom は Web 版と同じ目盛り */
 data class View(val lon: Double, val lat: Double, val zoom: Double, val pitch: Double = 0.0, val bearing: Double = 0.0)
 
+/** 地図の追いかけ方：追いかけない・現在地を真ん中に・さらに向いている方を上に */
+enum class Follow { Off, Place, Heading }
 /** 束の在りか（フォルダか URL）。buildings＝先に書いた束から順に探す。places＝寄った時の地名（引いた時の地名は world が持つ）・words＝言語ごとの地名の表を並べた所・keep＝一度見た所を端末に控える上限（MB。0＝控えない）・alone＝通信をせず、控えた物だけで描く */
 data class Sources(val map: String, val patch: String? = null, val dem: String? = null, val world: String? = null, val coast: String? = null, val buildings: List<String> = emptyList(), val places: String? = null, val words: String? = null, val keep: Int = 300, val alone: Boolean = false)
 
@@ -70,6 +72,41 @@ class GlobeView(context: Context, private val sources: Sources, private val star
 		}
 	}
 	fun look(v: View) = run { if (core != 0L) Native.look(core, v.lon, v.lat, v.zoom, v.pitch, v.bearing) }
+	// ───────── 現在地と跡（HereFeed が使う。自分で位置を渡してもよい） ─────────
+	/** 追いかけ方が変わった（描く糸から）。指で地図を引っ張ると Off になる */
+	var onFollow: ((Follow) -> Unit)? = null
+	private var following = Follow.Off
+	/** 現在地。accuracy＝誤差の半径（m）・time＝1970 年からの秒 */
+	fun here(lon: Double, lat: Double, accuracy: Double, time: Double) = run { if (core != 0L) Native.here(core, lon, lat, accuracy, time) }
+	/** 現在地が分からなくなった・見せるのをやめた */
+	fun lost() = run {
+		if (core != 0L) {
+			Native.here(core, 0.0, 0.0, -1.0, 0.0)
+			Native.head(core, Double.NaN)
+		}
+	}
+	/** 向き（度・北が 0・時計回り） */
+	fun head(to: Double) = run { if (core != 0L) Native.head(core, to) }
+	fun follow(how: Follow) = soon {
+		Native.follow(core, how.ordinal)
+		tell()
+	}
+	/** 歩いた跡を file へ記録する（在れば続きから）。file は端末の中だけ＝どこへも送らない */
+	fun track(file: File) = soon { Native.trackFile(core, file.path) }
+	fun record(on: Boolean) = soon { Native.track(core, if (on) 1 else 0) }
+	/** 跡を、ファイルごと消す */
+	fun clearTrack() = soon { Native.track(core, 2) }
+	/** 跡を GPX（他の地図アプリで読める形）で、描く糸から渡す */
+	fun gpx(to: (String) -> Unit) = soon { to(Native.gpx(core)) }
+	/** 芯が開く前に頼まれた事は、開いてからする */
+	private val waiting = ArrayList<() -> Unit>()
+	private fun soon(what: () -> Unit) = run { if (core != 0L) what() else waiting.add(what) }
+	private fun tell() {
+		val now = Follow.entries[Native.following(core)]
+		if (now == following) return
+		following = now
+		onFollow?.invoke(now)
+	}
 	/** 測った値を、描く糸から渡す */
 	fun stats(to: (String) -> Unit) = run { if (core != 0L) to(Native.stats(core)) }
 	/** 値に GPU のメモリを足した物。数えるのに手間が掛かる＝毎コマは呼ばない */
@@ -96,6 +133,8 @@ class GlobeView(context: Context, private val sources: Sources, private val star
 				.filter { it.second != null }.joinToString("\n") { "${it.first}=${it.second}" }
 			core = Native.create(holder.surface, s, start.lon, start.lat, start.zoom, start.pitch, start.bearing, dpr, tune.samples, tune.aniso, tune.lean, tune.roads, tune.budget, tune.far, tune.trim, tune.thin, tune.small, tune.most, tune.ease, tune.lang, tune.signs)
 			Native.hot(core, power.currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE)
+			waiting.forEach { it() }
+			waiting.clear()
 			power.addThermalStatusListener({ it.run() }, heat)
 		} else Native.surface(core, holder.surface)
 		// 画面の書き換えを遅くしてもらう＝軽い眺めで GPU を休ませ、熱を溜めない（端末の設定は変わらない）
@@ -182,6 +221,10 @@ class GlobeView(context: Context, private val sources: Sources, private val star
 		var turn = if (two && tilting == false) m[3] - angle else 0.0
 		if (turn > 180) turn -= 360.0 else if (turn < -180) turn += 360.0
 		x = x1; y = y1; gap = m[2]; angle = m[3]
-		run { if (core != 0L) Native.gesture(core, x0, y0, x1, y1, scale, turn, tilt) }
+		run {
+			if (core == 0L) return@run
+			Native.gesture(core, x0, y0, x1, y1, scale, turn, tilt)
+			tell()
+		}
 	}
 }

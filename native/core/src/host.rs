@@ -1,7 +1,7 @@
 //! 端末の画面に出す所：GPU を開き、画面の面を持ち、コマを出す。Android（android/rust）と iPhone（ios/rust）の橋で共通。
 //! 描くのも呼ぶのも、いつも同じ 1 本の糸。
 use crate::labels::Ink;
-use crate::{Globe, Options, camera::View, data::{Kept, Sources}, gpu, math};
+use crate::{Globe, Options, camera::View, here::{Fix, Follow}, data::{Kept, Sources}, gpu, math};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -144,6 +144,38 @@ impl<W: Window> Host<W> {
         self.globe.look(v);
         self.dirty.store(true, Ordering::Release);
     }
+    /// 現在地が届いた。None＝分からなくなった
+    pub fn here(&mut self, fix: Option<Fix>) {
+        self.globe.here.put(fix, Instant::now());
+        self.dirty.store(true, Ordering::Release);
+    }
+    /// 向き（度・北が 0・時計回り）。数でなければ、分からない。呼ぶたびに描き直す＝細かい揺れは渡す側で捨てる
+    pub fn head(&mut self, to: f64) {
+        self.globe.here.head(Some(to));
+        self.dirty.store(true, Ordering::Release);
+    }
+    /// 0＝追いかけない・1＝現在地を真ん中に・2＝向いている方を上に
+    pub fn follow(&mut self, how: i32) {
+        let how = [Follow::Off, Follow::Place, Follow::Heading].get(how as usize).copied().unwrap_or_default();
+        self.globe.here.follow(how, self.globe.camera.view, Instant::now());
+        self.dirty.store(true, Ordering::Release);
+    }
+    pub fn following(&self) -> i32 {
+        self.globe.here.following() as i32
+    }
+    /// 跡：0＝記録を止める・1＝記録する・2＝消す
+    pub fn track(&mut self, what: i32) {
+        match what {
+            0 | 1 => self.globe.here.track.record(what == 1),
+            _ => self.globe.here.track.clear(),
+        }
+        self.dirty.store(true, Ordering::Release);
+    }
+    /// 跡を置くファイル。在れば続きを読む
+    pub fn track_file(&mut self, path: &str) {
+        self.globe.here.track.open(path);
+        self.dirty.store(true, Ordering::Release);
+    }
     /// GPU のメモリ：使っている分と、まとめて確保してある分（MB）
     pub fn memory(&self) -> String {
         let r = self.globe.gpu.device.generate_allocator_report();
@@ -153,10 +185,11 @@ impl<W: Window> Host<W> {
     pub fn stats(&self) -> String {
         let (v, s) = (self.globe.camera.view, self.globe.stats());
         let alt = math::to_lon_lat(self.globe.camera.eye().pos).2;
+        let track = self.globe.here.track.size();
         let (t, n) = (self.globe.town_stats(), self.globe.label_stats());
         format!(
-            "lon={:.5} lat={:.5} zoom={:.2} pitch={:.0} bearing={:.0} alt={alt:.0} cpu={:.2} gpu={:.2} drawn={} missing={} loading={} held={} mb={:.0} failed={} draws={} segments={} towns={} wait={} tris={} town_mb={:.0} small={:.1} light={} names={} streets={} ink={} names_wait={} names_held={} names_ms={:.2} land_ms={:.2} pick_ms={:.2} label_ms={:.2} draw_ms={:.2} street_ms={:.2} lines={} spots={} tries={} wait_ms={:.2} show_ms={:.2} kept_mb={:.0}",
-            v.lon, v.lat, v.zoom, v.pitch, v.bearing, self.cpu, self.globe.gpu.gpu_ms(), s.drawn, s.missing, s.loading, s.held, s.bytes as f64 / 1048576.0, s.failed, self.globe.gpu.load.0, self.globe.gpu.load.1, t.drawn, t.missing, t.triangles, t.bytes as f64 / 1048576.0, t.small, self.globe.gpu.light as u8, n.drawn, n.streets, n.waiting, n.missing, n.held, n.ms, self.globe.spent[0], self.globe.spent[1], self.globe.spent[2], self.globe.spent[3], n.street_ms, n.work[0], n.work[1], n.work[2], self.wait, self.show, self.globe.kept() as f64 / 1048576.0
+            "lon={:.5} lat={:.5} zoom={:.2} pitch={:.0} bearing={:.0} alt={alt:.0} cpu={:.2} gpu={:.2} drawn={} missing={} loading={} held={} mb={:.0} failed={} draws={} segments={} towns={} wait={} tris={} town_mb={:.0} small={:.1} light={} names={} streets={} ink={} names_wait={} names_held={} names_ms={:.2} land_ms={:.2} pick_ms={:.2} label_ms={:.2} draw_ms={:.2} street_ms={:.2} lines={} spots={} tries={} wait_ms={:.2} show_ms={:.2} kept_mb={:.0} track={} track_m={:.0} follow={}",
+            v.lon, v.lat, v.zoom, v.pitch, v.bearing, self.cpu, self.globe.gpu.gpu_ms(), s.drawn, s.missing, s.loading, s.held, s.bytes as f64 / 1048576.0, s.failed, self.globe.gpu.load.0, self.globe.gpu.load.1, t.drawn, t.missing, t.triangles, t.bytes as f64 / 1048576.0, t.small, self.globe.gpu.light as u8, n.drawn, n.streets, n.waiting, n.missing, n.held, n.ms, self.globe.spent[0], self.globe.spent[1], self.globe.spent[2], self.globe.spent[3], n.street_ms, n.work[0], n.work[1], n.work[2], self.wait, self.show, self.globe.kept() as f64 / 1048576.0, track.1, track.0, self.following()
         )
     }
 }

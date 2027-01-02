@@ -84,6 +84,18 @@ fn main() {
     let names = (at(12, "ja") != "-").then(|| (at(12, "ja"), Box::new(Font(std::fs::read(font).expect("a font"))) as Box<dyn Ink>));
     let mut globe = Globe::new(gpu::Gpu::new(device.clone(), queue.clone(), format, gpu::Tune { trim: at(8, "1") == "1", thin: at(9, "2").parse().unwrap(), lean: at(5, "1") == "1", roads: ROADS[at(6, "5").parse::<usize>().unwrap()], ..Default::default() }), &sources, start, o, names, Arc::new(|| {})).expect("the bundles");
     globe.problems.iter().for_each(|p| eprintln!("{p}"));
+    // HERE=経度/緯度/誤差/向き：現在地の印と、そこへ歩いて来た跡を出す
+    if let Ok(h) = std::env::var("HERE") {
+        use ortho_core::here::Fix;
+        let n = nums(h, '/');
+        let past = Instant::now() - Duration::from_secs(2);
+        globe.here.track.record(true);
+        for i in (0..400).rev() {
+            let (k, turn) = (i as f64 * 4e-5, (i as f64 * 0.05).sin() * 1.5e-3);
+            globe.here.put(Some(Fix { lon: n[0] - k + turn, lat: n[1] + k * 0.5 - turn * 0.6, accuracy: if i == 0 { n[2] } else { 5.0 }, time: 0.0 }), past);
+        }
+        globe.here.head(n.get(3).copied());
+    }
     let t = Instant::now();
     loop {
         let more = globe.frame(&view, (w, h));
