@@ -1,4 +1,5 @@
 //! 地図の見た目。正本は v3/src/style.ts（tools/export-shaders.mjs が shaders/style.json へ書き出す）。
+use crate::ground::Bake;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -33,6 +34,10 @@ impl Road {
     /// 地面の絵だけに描く種類か。残り（高速道路と境）は、いつも線＝絵に描くと、橋や高架の形に隠れる
     pub fn inked(&self) -> bool {
         self.kinds.iter().any(|k| ["path", "minor_road", "major_road", "rail"].contains(&k.as_str()))
+    }
+    /// 線にせず、地面の絵に描き込むか
+    pub fn baked(&self, b: Bake) -> bool {
+        b == Bake::All || b == Bake::Most && self.inked()
     }
     /// この種類の線か
     pub fn takes(&self, f: &crate::data::Feature) -> bool {

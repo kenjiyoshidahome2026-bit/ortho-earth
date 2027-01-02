@@ -122,7 +122,7 @@ extern "C" fn ortho_create(layer: *mut c_void, w: u32, h: u32, sources: *const c
         let lang = text(lang);
         let names = (!lang.is_empty()).then(|| (lang, Box::new(Pen(ink)) as Box<dyn Ink>));
         let tune = gpu::Tune { samples: k.samples, aniso: k.aniso as u16, lean: k.lean, roads: host::roads(k.roads), trim: k.trim, thin: k.thin as f32 };
-        let o = Options { dpr: k.dpr, workers: 0, budget: k.budget, far: k.far, small: k.small, most: k.most, bake: false, signs: k.signs };
+        let o = Options { dpr: k.dpr, workers: 0, budget: k.budget, far: k.far, small: k.small, most: k.most, bake: ortho_core::ground::Bake::Off, signs: k.signs };
         let mut a = App::new(Pane { layer, size: (w, h) }, host::sources(&text(sources))?, view.into(), tune, o, names)?;
         a.globe.ease = k.ease;
         Ok(Box::into_raw(Box::new(a)))

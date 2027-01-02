@@ -60,7 +60,7 @@ impl<W: Window> Host<W> {
         let d = dirty.clone();
         let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_sub(3).clamp(2, 6);
         let dpr = o.dpr;
-        let o = Options { workers, bake: tune.roads == gpu::Roads::Baked, ..o };
+        let o = Options { workers, bake: tune.roads.bake(), ..o };
         let globe = Globe::new(gpu::Gpu::new(device, queue, format, tune), &sources, view, o, names, Arc::new(move || d.store(true, Ordering::Release)))?;
         globe.problems.iter().for_each(|p| log::warn!("{p}"));
         let mut host = Host { globe, screen: None, instance, adapter, dpr, dirty, cpu: 0.0, wait: 0.0, show: 0.0 };
@@ -170,6 +170,7 @@ pub fn roads(n: i32) -> gpu::Roads {
     match n {
         0 => gpu::Roads::Off,
         5 => gpu::Roads::Baked,
+        6 => gpu::Roads::Painted,
         1 => gpu::Roads::Copies,
         3 => gpu::Roads::Unpainted,
         4 => gpu::Roads::Plain,

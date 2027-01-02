@@ -1,7 +1,7 @@
 //! GPU に描く：地面 → 道 → 空（v3/src/gpu.ts から要る所だけ）。シェーダーは Web 版の物をそのまま使う。
 use crate::buildings::{Chunk, Corner, Lot, Rule, Town, UNIT};
 use crate::camera::{Eye, meters_per_pixel};
-use crate::ground::{Ground, TEX, Vertex, grid_indices};
+use crate::ground::{Bake, Ground, TEX, Vertex, grid_indices};
 use crate::labels::Inked;
 use crate::lines::Segment;
 use crate::math::*;
@@ -237,8 +237,10 @@ pub struct TownMesh {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Roads {
     Off,
-    /// 地面の絵に描き込んである（Options.bake）
+    /// 地面の絵に描き込んである。高速道路と境だけは線（Options.bake）
     Baked,
+    /// 高速道路と境も、線にせず地面の絵に描き込む
+    Painted,
     /// Web 版と同じ：線分 1 本＝4 頂点の複製
     Copies,
     /// 線分を頂点の番号で引く。4 頂点の複製は、スマホの GPU（Mali など）ではまとめて処理できない
@@ -247,6 +249,15 @@ pub enum Roads {
     Unpainted,
     /// 測る時だけ：塗る形は同じで、色は計算しない
     Plain,
+}
+impl Roads {
+    pub fn bake(self) -> Bake {
+        match self {
+            Roads::Baked => Bake::Most,
+            Roads::Painted => Bake::All,
+            _ => Bake::Off,
+        }
+    }
 }
 /// 1 度に描く線分の数の上限（添字が 16 bit に収まる）
 const RUN: u32 = 16384;

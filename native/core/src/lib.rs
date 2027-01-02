@@ -52,7 +52,7 @@ pub struct Options {
     /// 一度に描く建物の三角形のおよその上限。超える眺めでは、低い棟から省く
     pub most: u32,
     /// 道を、線としてではなく地面の絵に描き込む
-    pub bake: bool,
+    pub bake: ground::Bake,
     /// 道路番号の標識を出す（Web 版と同じく、地名とは別に選ぶ）
     pub signs: bool,
 }

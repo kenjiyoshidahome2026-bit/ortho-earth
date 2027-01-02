@@ -85,7 +85,7 @@ extern "system" fn Java_org_orthoearth_globe_Native_create(
         let lang: String = env.get_string(&lang).map_err(|e| e.to_string())?.into();
         let names = if lang.is_empty() { None } else { Some((lang, Box::new(Pen::new(env).map_err(|e| e.to_string())?) as Box<dyn Ink>)) };
         let w = window(env, &surface)?;
-        let mut a = App::new(w, s, View { lon, lat, zoom, pitch, bearing }, gpu::Tune { trim: trim != 0, thin: thin as f32, samples: samples as u32, aniso: aniso as u16, lean: lean != 0, roads: host::roads(roads) }, Options { dpr, workers: 0, budget: budget as u64, far, small, most: most as u32, bake: false, signs: signs != 0 }, names)?;
+        let mut a = App::new(w, s, View { lon, lat, zoom, pitch, bearing }, gpu::Tune { trim: trim != 0, thin: thin as f32, samples: samples as u32, aniso: aniso as u16, lean: lean != 0, roads: host::roads(roads) }, Options { dpr, workers: 0, budget: budget as u64, far, small, most: most as u32, bake: ortho_core::ground::Bake::Off, signs: signs != 0 }, names)?;
         a.globe.ease = ease != 0;
         Ok(Box::into_raw(Box::new(a)) as jlong)
     })

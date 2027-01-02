@@ -2,7 +2,7 @@
 use crate::camera::Eye;
 use crate::data::Data;
 use crate::gpu::{Copies, Gpu, Loader, Mesh};
-use crate::ground::{self, GRID, TEX, tile_zoom};
+use crate::ground::{self, Bake, GRID, TEX, tile_zoom};
 use crate::math::*;
 use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -81,7 +81,7 @@ pub struct Tiles {
     budget: u64,
     /// 注視点より遠い所を粗くする強さ（0＝しない）。Web 版の低スペックモード（LITE.far）と同じ式
     far: f64,
-    bake: bool,
+    bake: Bake,
     pub stats: Stats,
 }
 impl Drop for Tiles {
@@ -92,7 +92,7 @@ impl Drop for Tiles {
 }
 impl Tiles {
     /// budget＝GPU に置いてよい大きさ（バイト）・arrived＝1 枚届くたびに、別の糸から呼ぶ
-    pub fn new(data: Arc<Data>, loader: Loader, dpr: f64, workers: usize, budget: u64, far: f64, bake: bool, arrived: Arc<dyn Fn() + Send + Sync>) -> Tiles {
+    pub fn new(data: Arc<Data>, loader: Loader, dpr: f64, workers: usize, budget: u64, far: f64, bake: Bake, arrived: Arc<dyn Fn() + Send + Sync>) -> Tiles {
         let shared = Shared::default();
         let (send, done) = channel();
         for n in 0..workers {
@@ -301,9 +301,9 @@ impl Pick<'_> {
                 && match self.even {
                     Some(k) => id.order >= k,
                     None => {
-                        // 遠くと斜めの所は粗くてよい。ただし注視点の近くでは粗くしない＝絵に描き込んだ道が引き伸ばされて太る
-                        let coarse = slant.powf(0.35) * (self.dist / d).min(1.0).powf(self.t.far);
-                        let coarse = if self.t.bake { 1.0 + (coarse - 1.0) * smoothstep(1.3, 2.2, d / self.dist) } else { coarse };
+                        // 遠くと斜めの所は粗くてよい。ただし注視点の近くでは粗くしない＝絵に描き込んだ道が引き伸ばされて太る（測る時だけ：far が負なら、近くも粗くする）
+                        let coarse = slant.powf(0.35) * (self.dist / d).min(1.0).powf(self.t.far.abs());
+                        let coarse = if self.t.bake != Bake::Off && self.t.far >= 0.0 { 1.0 + (coarse - 1.0) * smoothstep(1.3, 2.2, d / self.dist) } else { coarse };
                         tile_side(id.order) * self.px / d * coarse <= SPLIT
                     }
                 });

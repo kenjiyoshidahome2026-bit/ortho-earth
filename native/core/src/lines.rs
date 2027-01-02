@@ -1,7 +1,7 @@
 //! 道と国境・川：線を地面の網の三角形ごとに切り、網の上にぴったり載る線分の列にする（v3/src/lines.ts から）。
 //! 太さは描く時に決まる。地中のトンネルの直線はまだ無い（地面の上の点線で描く）。
 use crate::data::{Feature, Found, Shape};
-use crate::ground::{GRID, TEX, Vertex, Window, tile_zoom};
+use crate::ground::{Bake, GRID, TEX, Vertex, Window, tile_zoom};
 use crate::math::*;
 use crate::style::style;
 
@@ -62,7 +62,7 @@ fn thin(pts: &[Point], slack: f64) -> Vec<usize> {
     (0..pts.len()).filter(|&i| keep[i]).collect()
 }
 /// bake＝地面の絵にも描き込む。ほとんどの道は絵だけ、線は高速道路と境だけ
-pub fn build(layers: &[Option<&Found>], id: Id, dpr: f64, mesh: &[Vertex], bake: bool) -> Lines {
+pub fn build(layers: &[Option<&Found>], id: Id, dpr: f64, mesh: &[Vertex], bake: Bake) -> Lines {
     let roads = &style().roads;
     let z = tile_zoom(id.order, dpr);
     let mut list: Vec<Vec<(&Feature, Window)>> = roads.iter().map(|_| vec![]).collect();
@@ -70,7 +70,7 @@ pub fn build(layers: &[Option<&Found>], id: Id, dpr: f64, mesh: &[Vertex], bake:
         let w = Window::new(id, l.order, GRID as f64, 0.0);
         for f in l.data.iter().filter(|f| f.shape == Shape::Line && w.sees(f)) {
             if let Some(i) = roads.iter().position(|r| r.takes(f))
-                && !(bake && roads[i].inked())
+                && !roads[i].baked(bake)
                 && z >= roads[i].from.max(f.minzoom) - 1.2
                 && z < roads[i].to + 2.5
             {

@@ -29,8 +29,14 @@ pub struct Ground {
     pub heights: Vec<f32>,
     pub range: (f64, f64),
 }
-/// bake＝道を、線としてではなく地面の絵に描き込む
-pub fn build(data: &Data, id: Id, dpr: f64, bake: bool) -> Res<Ground> {
+/// 道を、線としてではなく地面の絵に描き込むか。Most＝高速道路と境の他は
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bake {
+    Off,
+    Most,
+    All,
+}
+pub fn build(data: &Data, id: Id, dpr: f64, bake: Bake) -> Res<Ground> {
     let layers = data.layers(id)?;
     let dem = data.heights(id)?;
     let land = land_mask(layers.get("earth"), id);
@@ -41,7 +47,7 @@ pub fn build(data: &Data, id: Id, dpr: f64, bake: bool) -> Res<Ground> {
     let range = heights.iter().fold((f64::MAX, f64::MIN), |(a, b), &h| (a.min(h as f64), b.max(h as f64)));
     let vertices = mesh(id, &heights, &raw);
     let lines = lines::build(&[layers.get("roads"), layers.get("lines")], id, dpr, &vertices, bake);
-    Ok(Ground { lines, picture: mips((0..if bake { DRAWN + 1 } else { 1 }).map(|l| paint(&layers, id, dpr, bake && l < DRAWN, l)).collect()), slope: slope(&dem, id), vertices, heights, range })
+    Ok(Ground { lines, picture: mips((0..if bake != Bake::Off { DRAWN + 1 } else { 1 }).map(|l| paint(&layers, id, dpr, if l < DRAWN { bake } else { Bake::Off }, l)).collect()), slope: slope(&dem, id), vertices, heights, range })
 }
 fn land_mask(earth: Option<&Found>, id: Id) -> Vec<bool> {
     let n = GRID + 1;
@@ -168,7 +174,7 @@ fn ink(c: Rgb, a: f64) -> Paint<'static> {
 /// 縮めた絵も、この段までは描き直す。縮めるだけだと線も細るが、描き直せば、その段の zoom の太さになる＝隣の粗いタイルと太さがそろう。次の段からは道の無い絵＝遠くの道は、この色へ溶ける
 const DRAWN: u32 = 4;
 /// 海 → 陸 → 緑 → 川 → 水（道は lines。標高の色と陰影は描く時に掛ける）
-fn paint(layers: &Layers, id: Id, dpr: f64, bake: bool, level: u32) -> Vec<u8> {
+fn paint(layers: &Layers, id: Id, dpr: f64, bake: Bake, level: u32) -> Vec<u8> {
     let st = style();
     let z = tile_zoom(id.order, dpr) - level as f64;
     let tex = TEX >> level;
@@ -235,10 +241,10 @@ fn paint(layers: &Layers, id: Id, dpr: f64, bake: bool, level: u32) -> Vec<u8> {
         }
     }
     // 透け具合の列＝描き込んだ道の印（75 %）。傾けた画面の遠くで、そこだけまわりの色へ溶かす（ground.wgsl）
-    let mut soft = bake.then(|| Pixmap::new(tex as u32, tex as u32).unwrap());
+    let mut soft = (bake != Bake::Off).then(|| Pixmap::new(tex as u32, tex as u32).unwrap());
     if let Some(soft) = &mut soft {
         soft.fill(tiny_skia::Color::BLACK);
-        paint_roads(&mut map, soft, layers, id, z, tex, dpr, pen);
+        paint_roads(&mut map, soft, layers, bake, id, z, tex, dpr, pen);
     }
     let mut out = map.take();
     if let Some(soft) = soft {
@@ -251,7 +257,7 @@ const BOLD: f64 = 1.15;
 /// 細い道（歩道・路地・生活道路）は、線で描く時よりこれだけ寄ってから現れる＝傾けた時に遠くを埋めない
 const LATE: f64 = 0.6;
 /// 道を絵に描き込む（線で描く高速道路と境の他）。見せるのは注視点の近くだけ（粗いタイルの絵は引き伸ばされ、道が太って見える）＝遠くでは溶かす。縁を全部敷いてから、種類の低い順に中を塗る（描く順は gpu.rs の道と同じ）
-fn paint_roads(map: &mut Pixmap, soft: &mut Pixmap, layers: &Layers, id: Id, z: f64, tex: usize, dpr: f64, pen: Transform) {
+fn paint_roads(map: &mut Pixmap, soft: &mut Pixmap, layers: &Layers, bake: Bake, id: Id, z: f64, tex: usize, dpr: f64, pen: Transform) {
     let Some(back) = pen.invert() else { return };
     let roads = &style().roads;
     // [普通の線, トンネル] を種類ごとに 1 つの形にまとめる＝交わる所を 2 度塗らない
@@ -259,7 +265,7 @@ fn paint_roads(map: &mut Pixmap, soft: &mut Pixmap, layers: &Layers, id: Id, z: 
     for l in ["roads", "lines"].iter().filter_map(|n| layers.get(*n)) {
         let w = Window::new(id, l.order, tex as f64, 0.0);
         for f in l.data.iter().filter(|f| f.shape == Shape::Line && w.sees(f)) {
-            let Some(k) = roads.iter().position(|r| r.takes(f)).filter(|&k| roads[k].inked()) else { continue };
+            let Some(k) = roads.iter().position(|r| r.takes(f)).filter(|&k| roads[k].baked(bake)) else { continue };
             if z < f.minzoom - 1.2 {
                 continue;
             }
