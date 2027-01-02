@@ -41,7 +41,7 @@ pub fn build(data: &Data, id: Id, dpr: f64, bake: bool) -> Res<Ground> {
     let range = heights.iter().fold((f64::MAX, f64::MIN), |(a, b), &h| (a.min(h as f64), b.max(h as f64)));
     let vertices = mesh(id, &heights, &raw);
     let lines = lines::build(&[layers.get("roads"), layers.get("lines")], id, dpr, &vertices, bake);
-    Ok(Ground { lines, picture: mips((0..if bake { DRAWN } else { 1 }).map(|l| paint(&layers, id, dpr, bake, l)).collect()), slope: slope(&dem, id), vertices, heights, range })
+    Ok(Ground { lines, picture: mips((0..if bake { DRAWN + 1 } else { 1 }).map(|l| paint(&layers, id, dpr, bake && l < DRAWN, l)).collect()), slope: slope(&dem, id), vertices, heights, range })
 }
 fn land_mask(earth: Option<&Found>, id: Id) -> Vec<bool> {
     let n = GRID + 1;
@@ -165,7 +165,7 @@ fn ink(c: Rgb, a: f64) -> Paint<'static> {
     p.set_color_rgba8(c[0], c[1], c[2], (a * 255.0).round() as u8);
     p
 }
-/// 縮めた絵も、この段までは描き直す。縮めるだけだと線も細るが、描き直せば、その段の zoom の太さになる＝隣の粗いタイルと太さがそろう
+/// 縮めた絵も、この段までは描き直す。縮めるだけだと線も細るが、描き直せば、その段の zoom の太さになる＝隣の粗いタイルと太さがそろう。次の段からは道の無い絵＝遠くの道は、この色へ溶ける
 const DRAWN: u32 = 4;
 /// 海 → 陸 → 緑 → 川 → 水（道は lines。標高の色と陰影は描く時に掛ける）
 fn paint(layers: &Layers, id: Id, dpr: f64, bake: bool, level: u32) -> Vec<u8> {

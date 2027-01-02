@@ -210,7 +210,7 @@ impl Globe {
                 let zooms = (reach - (d + r).log2(), if d > r { reach - (d - r).log2() } else { f64::INFINITY });
                 let aim = reach - eye.dist.log2();
                 let zooms = (self.gpu.road_zoom(zooms.0, aim), self.gpu.road_zoom(zooms.1, aim));
-                Item { mesh: self.tiles.mesh(id), center: id.center(), rank, zooms, lined: !self.gpu.baked() || d + r > 1.1 * eye.dist }
+                Item { mesh: self.tiles.mesh(id), center: id.center(), rank, zooms, lined: !self.gpu.baked() || d + r > 1.05 * eye.dist }
             })
             .collect();
         let lots = lots.into_iter().map(|l| (self.towns.as_ref().unwrap().mesh(l.id), l)).map(|(m, l)| (l, m)).collect();
