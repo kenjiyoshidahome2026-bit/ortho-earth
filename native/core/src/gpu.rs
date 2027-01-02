@@ -556,7 +556,7 @@ impl Gpu {
     }
     /// この間（注視点までの何倍の遠さか）に、道の線が見えるか。手前は絵の道だけで足り、遠くでは薄れて消える（road.wgsl の fade）
     pub fn lines_at(&self, near: f64, far: f64) -> bool {
-        (!self.baked() || far > 1.05) && (self.thin <= 0.0 || near < 2.8)
+        (!self.baked() || far > 1.05) && (self.thin <= 0.0 || near < 2.3)
     }
     /// 絵にした字を版に載せる。載らなければ None
     pub fn stamp(&mut self, i: &Inked) -> Option<Cell> {

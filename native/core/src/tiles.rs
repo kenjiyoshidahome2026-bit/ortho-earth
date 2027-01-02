@@ -303,7 +303,7 @@ impl Pick<'_> {
                     None => {
                         // 遠くと斜めの所は粗くてよい。ただし注視点の近くでは粗くしない＝絵に描き込んだ道が引き伸ばされて太る
                         let coarse = slant.powf(0.35) * (self.dist / d).min(1.0).powf(self.t.far);
-                        let coarse = if self.t.bake { 1.0 + (coarse - 1.0) * smoothstep(1.2, 2.2, d / self.dist) } else { coarse };
+                        let coarse = if self.t.bake { 1.0 + (coarse - 1.0) * smoothstep(1.3, 2.2, d / self.dist) } else { coarse };
                         tile_side(id.order) * self.px / d * coarse <= SPLIT
                     }
                 });

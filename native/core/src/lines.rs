@@ -61,7 +61,7 @@ fn thin(pts: &[Point], slack: f64) -> Vec<usize> {
     }
     (0..pts.len()).filter(|&i| keep[i]).collect()
 }
-/// bake＝地面の絵にも描き込む。細い道は絵だけ、広い道は遠くで線に替わる
+/// bake＝地面の絵にも描き込む。ほとんどの道は絵だけ、高速道路と境は遠くで線に替わる
 pub fn build(layers: &[Option<&Found>], id: Id, dpr: f64, mesh: &[Vertex], bake: bool) -> Lines {
     let roads = &style().roads;
     let z = tile_zoom(id.order, dpr);
@@ -70,7 +70,7 @@ pub fn build(layers: &[Option<&Found>], id: Id, dpr: f64, mesh: &[Vertex], bake:
         let w = Window::new(id, l.order, GRID as f64, 0.0);
         for f in l.data.iter().filter(|f| f.shape == Shape::Line && w.sees(f)) {
             if let Some(i) = roads.iter().position(|r| r.takes(f))
-                && !(bake && roads[i].narrow())
+                && !(bake && roads[i].inked())
                 && z >= roads[i].from.max(f.minzoom) - 1.2
                 && z < roads[i].to + 2.5
             {

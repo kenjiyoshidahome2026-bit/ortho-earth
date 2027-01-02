@@ -243,7 +243,7 @@ fn bore(up: vec3f) -> f32 { return smoothstep(0.50, 0.82, -dot(F.fwd.xyz, up)); 
 	let flatness = max(abs(dot(normalize(end), up)), 0.08); let off = far / F.chart.z;   // off＝注視点までの何倍の遠さか
 	var fade = mix(smoothstep(1.05, 1.3, off), 1.0, max(up0.w, f32(sunk)));
 	// 傾けた画面の遠く：横へ走る線だけが薄くなり、奥へ向かう部分が切れ端に見える＝奥行きで縮んだ太さで、向きに関係なく同じだけ薄くして消す
-	if (F.over.w > 0.0 && F.chart.w <= 0.0) { fade *= mix(1.0, smoothstep(0.05, 0.45, w * flatness), smoothstep(1.3, 2.0, off)) * (1.0 - smoothstep(2.2, 2.8, off)); }
+	if (F.over.w > 0.0 && F.chart.w <= 0.0) { fade *= mix(1.0, smoothstep(0.05, 0.45, w * flatness), smoothstep(1.3, 2.0, off)) * (1.0 - smoothstep(1.8, 2.3, off)); }
 	if (fade <= 0.004) { w = 0.0; }
 	let hw = w * 0.5 * px; let pad = hw + 1.0 * px / flatness;
 	let across = (q.y * 2.0 - 1.0) * pad; let turn = select(run.z, run.w, q.x > 0.5); let sign = q.x * 2.0 - 1.0;
