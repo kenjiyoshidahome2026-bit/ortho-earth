@@ -302,6 +302,7 @@ pub struct Tune {
     pub trim: bool,
     /// 注視点より遠い道を、どれだけ引いた地図の細さと種類で描くか（0＝Web 版と同じ・1＝距離 2 倍につき、もう 1 段引いた見た目）。
     /// 真上から見た地図の隅が変わらないよう、注視点までの 1.3 倍より遠い所だけ
+    /// 測る時だけ：負なら、強さは同じで、絵の道を遠くで溶かす計算を外す
     pub thin: f32,
 }
 impl Default for Tune {
@@ -416,8 +417,9 @@ impl Gpu {
             }))
         };
         use VertexStepMode::{Instance, Vertex as Each};
+        let code = include_str!("../shaders/ground.wgsl").replace("F.over.w > 0.0 && ink.a", if tune.thin < 0.0 { "false && ink.a" } else { "F.over.w > 0.0 && ink.a" });
         let ground = pipe(
-            include_str!("../shaders/ground.wgsl"),
+            &code,
             &[Some(&frame_layout), Some(&pic_layout)],
             &[buffer(size_of::<Vertex>() as u64, Each, &corner), buffer(32, Instance, &place)],
             true,
@@ -534,7 +536,7 @@ impl Gpu {
                 period: queue.get_timestamp_period(),
             }
         });
-        Gpu { device, queue, samples, light: false, roads: tune.roads, thin: tune.thin as f64, line_layout, quads, load: (0, 0), depth_format, frame, frame_group, kinds, offsets, grid, grid_count, sampler, pic_layout, blank, ground, road, town, label, sheet, rule, rule_group, lots, sky, targets: [None, None], copies: vec![], clock }
+        Gpu { device, queue, samples, light: false, roads: tune.roads, thin: tune.thin.abs() as f64, line_layout, quads, load: (0, 0), depth_format, frame, frame_group, kinds, offsets, grid, grid_count, sampler, pic_layout, blank, ground, road, town, label, sheet, rule, rule_group, lots, sky, targets: [None, None], copies: vec![], clock }
     }
     /// 直近に測れた、GPU が 1 コマを描いた時間（ms）。測れない端末では 0
     pub fn gpu_ms(&self) -> f64 {
@@ -551,6 +553,10 @@ impl Gpu {
     /// 道を地面の絵に描き込んでいるか
     pub fn baked(&self) -> bool {
         self.roads == Roads::Baked
+    }
+    /// この間（注視点までの何倍の遠さか）に、道の線が見えるか。手前は絵の道だけで足り、遠くでは薄れて消える（road.wgsl の fade）
+    pub fn lines_at(&self, near: f64, far: f64) -> bool {
+        (!self.baked() || far > 1.05) && (self.thin <= 0.0 || near < 2.8)
     }
     /// 絵にした字を版に載せる。載らなければ None
     pub fn stamp(&mut self, i: &Inked) -> Option<Cell> {
