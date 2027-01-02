@@ -297,7 +297,7 @@ export class Tiles {
 				slant = eye.flat ? 1 : Math.min(1, Math.abs(dot(unit(sub(eye.pos, t.center)), unit(t.center))) + 0.02);
 			// 斜めの所と遠くは粗くてよい。道を絵に描き込む時は、注視点の近くでは粗くしない＝引き伸ばされた絵の道が太る
 			const rough = slant ** 0.35 * (this.lite && d > eye.dist ? (eye.dist / d) ** LITE.far : 1),
-				coarse = this.pave && !eye.flat ? 1 + (rough - 1) * smoothstep(1.2, 2.2, d / eye.dist) : rough;
+				coarse = this.pave && !eye.flat ? 1 + (rough - 1) * smoothstep(1.3, 2.2, d / eye.dist) : rough;
 			// 段 0 の絵は引いた時だけ（地球は湖の無い素の絵・他の星は標高が無いことが在る）
 			const fine =
 				t.order >= this.o.maxOrder ||
