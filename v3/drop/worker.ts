@@ -25,7 +25,7 @@ import type { Cloud, CloudWish } from "./cloud.ts";
 import type { CloudAsk, CloudReport } from "./swarm.ts";
 import type { Splats } from "./splats.ts";
 import type { Grid, GridWish } from "./grid.ts";
-import type { Screen } from "./kml.ts";
+import type { Screen, Shot } from "./kml.ts";
 import type { Slab } from "./kml-draw.ts";
 import type { View } from "../src/camera.ts";
 import type { Source } from "./grid-files.ts";
@@ -44,6 +44,7 @@ import { fromGeoPackage, fromMBTiles, fromPMTiles, plain } from "./tiles.ts";
 export interface Beside {
 	/** 空中の面 */ slabs: Slab[];
 	/** 画面に貼る絵 */ screens: Screen[];
+	/** 撮った所に立てる写真 */ shots: Shot[];
 	/** 文書が決めた視点（ズームは、画面の高さ 1 画素の時の値） */ view?: View;
 	/** 「初めは出さない」と書いてあるので省いた数。all＝それも出した */ hidden: number;
 	all: boolean;
@@ -389,6 +390,12 @@ const textOf = async (f: Blob): Promise<string> => {
 	const h = new Uint8Array(await f.slice(0, 2).arrayBuffer());
 	return h[0] === 0x1f && h[1] === 0x8b ? new Response(f.stream().pipeThrough(new DecompressionStream("gzip"))).text() : f.text();
 };
+/** KML を縮めただけの .zip か（Shapefile の .zip は、いつもの道へ） */
+const packsKml = async (f: Blob): Promise<boolean> => {
+	const l = await (await import("./archive.ts")).entriesOf(f).catch(() => []),
+		has = (k: RegExp): boolean => l.some((e) => k.test(e.name) && !/^__MACOSX\//.test(e.name));
+	return has(/\.kml$/i) && !has(/\.shp$/i);
+};
 /** KML・KMZ（kml.ts）：地面の図形はいつもの道へ、印・空中の線と面・画面の絵は、それぞれの描き手へ */
 async function openKml(file: File, url: string | undefined, all: boolean, wish: Wish): Promise<void> {
 	const [{ readKml }, { drawn, plainOf }] = await Promise.all([import("./kml.ts"), import("./kml-draw.ts")]),
@@ -418,10 +425,10 @@ async function openKml(file: File, url: string | undefined, all: boolean, wish: 
 	}
 	const { timed, rest } = timedOf(d.features, name, null, {
 			stills: d.stills,
-			spans: [...d.notes, ...d.slabs, ...k.screens].flatMap((n) => (n.avail ? [n.avail] : [])),
+			spans: [...d.notes, ...d.slabs, ...k.screens, ...k.shots].flatMap((n) => (n.avail ? [n.avail] : [])),
 			bounds: d.bounds,
 		}),
-		beside: Beside = { slabs: d.slabs, screens: k.screens, view: k.view, hidden: k.hidden, all };
+		beside: Beside = { slabs: d.slabs, screens: k.screens, shots: k.shots, view: k.view, hidden: k.hidden, all };
 	if (!rest.length && !timed && !d.notes.length && !d.slabs.length && !pictures.length && !k.screens.length && !tour)
 		throw new Error("no shapes");
 	const out: Drawn & { local?: Local } = { lifted: [], ...(d.notes.length && { notes: d.notes }) },
@@ -505,7 +512,8 @@ async function openFile(
 			k = await import("./iiif.ts");
 		if (k.isGeoreference(text)) return tiles(await k.fromGeoreference(JSON.parse(text), "https://invalid/", name));
 	}
-	if (/\.(kml(\.gz)?|kmz)$/i.test(name)) return openKml(file, url, !!data.all, data.wish);
+	if (/\.(kml(\.gz)?|kmz)$/i.test(name) || (/\.zip$/i.test(name) && (await packsKml(file))))
+		return openKml(file, url, !!data.all, data.wish);
 	let pbf = await geopbf(file, { gint: false, nocache: true, eventTarget: events }),
 		placed: Mercator | undefined,
 		timed: Timed | undefined;

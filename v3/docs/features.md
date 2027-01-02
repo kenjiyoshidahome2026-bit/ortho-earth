@@ -111,8 +111,10 @@
 - 見た目：`Style`・`StyleMap` の normal・`LineStyle`・`PolyStyle`（`fill`・`outline`）・`IconStyle`（絵・色・倍率・`hotSpot`・向き。3,000 個まで、超えたら点）・`LabelStyle`・`colorMode` の random・`BalloonStyle` の `text` と `$[名前]`。
 - 何段もの重ね絵（SuperOverlay）：`Region` の `minLodPixels` から「どの細かさから出すか」を決め、引いた時の分だけを焼く。寄った時は、見えているタイルに掛かる絵だけを KMZ から開く（`src/quilt.ts`）。外の URL の絵は、初めに読む（300 まで）。
 - 時刻：`TimeSpan` は、入れ物の分も受け継いで、その間だけ出す（画面に貼る絵も）。`Track`・`MultiTrack`（`interpolate` が 0 なら、区切りの間は止まる）は軌跡。`TimeStamp` は属性に出すだけ。
-- `ScreenOverlay` は画面に貼る。`PhotoOverlay` は点で、押すと札に写真。文書の `LookAt`・`Camera` が在れば、初めの視点にする。`Model` は glb・glTF だけ。
-- まだ無い物：COLLADA の模型（場所の点だけ）・重ね絵のほかの `Region`（いつも出す）・`maxLodPixels`・`NetworkLink` の読み直しと `NetworkLinkControl`・`Update`・`StyleMap` の highlight・`ImagePyramid`・重ね絵の時刻（いつも出す）・`Track` の `angles`・ツアーの `AnimatedUpdate`（吹き出しの開け閉めは字幕にする。他の書き換えは読まない）・`SoundCue`・`TourControl`。
+- `ScreenOverlay` は画面に貼る。文書の `LookAt`・`Camera` が在れば、初めの視点にする。`Model` は glb・glTF だけ。
+- 写真（`PhotoOverlay`）：`Camera`（か `LookAt`）と `ViewVolume` が在れば、撮った所から `near` の距離に、撮った向きで立てる（`drop/photos.ts`）。形は矩形・円筒・球、`rotation`・`color`・時刻も効く。印か写真を押して「写真の中に入る」と、目を撮った所に置く：引く＝見回す・ホイール＝寄り引き・棒＝写真の濃さ（今の景色と見比べる）・Esc＝元の所へ戻る。中に居る間は、写真をいつも一番前に描く。`ImagePyramid` は、見えている所のタイルだけを、画面に見合う細かさで読む（https と KMZ の中。相手が CORS を許す事）。`ViewVolume` の無い物は点だけで、押すと札に写真。
+- KML を縮めただけの `.kml.zip` も開く（Shapefile が入った .zip は、いつも通り Shapefile として読む）。
+- まだ無い物：COLLADA の模型（場所の点だけ）・重ね絵のほかの `Region`（いつも出す）・`maxLodPixels`・`NetworkLink` の読み直しと `NetworkLinkControl`・`Update`・`StyleMap` の highlight・重ね絵の時刻（いつも出す）・`Track` の `angles`・ツアーの `AnimatedUpdate`（吹き出しの開け閉めは字幕にする。他の書き換えは読まない）・`SoundCue`・`TourControl`。
 
 ### 時刻で動く軌跡（CZML・GPX・KML の Track）
 

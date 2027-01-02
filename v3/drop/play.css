@@ -48,6 +48,13 @@
 		min-height: 28px;
 	}
 }
+.player.photo b {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
 body.playing #picked,
 body.playing #touched {
 	bottom: calc(96px + env(safe-area-inset-bottom));

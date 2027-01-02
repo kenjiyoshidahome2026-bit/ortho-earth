@@ -4,7 +4,7 @@ import { CutShape } from "./cut.ts";
 import type { Cut } from "./cut.ts";
 import { missing } from "./missed.ts";
 import { CHART_MAX, chartSpan, torn } from "./chart.ts";
-import { Camera, MAX_PITCH, flight, hitAt, metersPerPixel, rayAt, toScreen, voyage } from "./camera.ts";
+import { Camera, FOV, MAX_PITCH, flight, hitAt, metersPerPixel, rayAt, toScreen, voyage } from "./camera.ts";
 import type { Eye, View } from "./camera.ts";
 import { ALL, EARTH, FIGURES, NAMES, SKY_CREDIT, STARS, byId } from "./bodies.ts";
 import type { BodyInfo, Terrain } from "./bodies.ts";
@@ -1422,8 +1422,17 @@ export class Globe {
 		return { ...this.cam.view };
 	}
 	/** look で決めた視点。人が動かすと、いつもの決まり（地面に寄せる・傾きの上限）に戻る */ private posed_: View | null = null;
-	/** 目を、その場所と向きに置く（地球だけ）。地面に合わせて高さを直さず、傾きの上限も掛けない。ほかの地図のプログラムのカメラを写す時に */
-	look(g: Gaze): void {
+	/** 目を、その場所と向きに置く（地球だけ）。地面に合わせて高さを直さず、傾きの上限も掛けない。ほかの地図のプログラムのカメラを写す時に。null＝画角も傾きも、いつもの決まりに戻す */
+	look(g: Gaze | null): void {
+		if (!g) {
+			const { cam } = this;
+			cam.fov = FOV;
+			cam.roll = 0;
+			cam.maxZoom = byId.get(this.body)!.maxZoom;
+			cam.view = cam.fix(cam.view);
+			this.settle = true;
+			return this.wake();
+		}
 		if (this.home !== EARTH || this.flat || this.trip) throw new Error("look needs the globe of the Earth");
 		this.stand(null);
 		this.stopFlight();

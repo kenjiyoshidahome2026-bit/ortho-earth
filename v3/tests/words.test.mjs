@@ -34,7 +34,15 @@ test("外枠・ファイル・保存・上演の言葉：25 言語に、どの�
 	const tables = split("words");
 	compare("words", tables);
 	// プログラムが頼む言葉が、表に在る。使わなくなった言葉が残っていない
-	const files = ["app/main.ts", "app/hud.ts", "app/settings.ts", "drop/zone.ts", "drop/play.ts", "drop/stage.ts"].concat([
+	const files = [
+			"app/main.ts",
+			"app/hud.ts",
+			"app/settings.ts",
+			"drop/zone.ts",
+			"drop/play.ts",
+			"drop/stage.ts",
+			"drop/photos.ts",
+		].concat([
 			"drop/card.ts",
 			"drop/voxels.ts",
 			"drop/handles.ts",
