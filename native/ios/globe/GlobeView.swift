@@ -13,6 +13,8 @@ public struct GlobeSpot {
 public struct GlobeSources {
 	public var map: String
 	public var patch, dem, world, coast, places, words: String?
+	/// 引いた時に見せる衛星の絵
+	public var satellite: String?
 	public var buildings: [String] = []
 	/// 一度見た所を端末に控える上限（MB。0＝控えない）
 	public var keep = 300
@@ -29,7 +31,7 @@ public struct GlobeSources {
 		return dir.path
 	}
 	var list: String {
-		let one: [(String, String?)] = [("map", map), ("patch", patch), ("dem", dem), ("world", world), ("coast", coast), ("places", places), ("words", words)]
+		let one: [(String, String?)] = [("map", map), ("patch", patch), ("dem", dem), ("world", world), ("coast", coast), ("places", places), ("words", words), ("satellite", satellite)]
 		// 控えは、端末が空きを作る時に消してよい所へ
 		let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("ortho-globe").path
 		let kept: [(String, String?)] = keep > 0 && dir != nil ? [("keep", dir), ("keep-mb", String(keep)), ("saved", Self.saved), ("alone", alone ? "1" : nil)] : []
@@ -194,6 +196,8 @@ public final class GlobeView: UIView {
 		get { painter.onTap }
 		set { painter.run { [painter] in painter.onTap = newValue } }
 	}
+	/// 引いた地図に衛星の絵を使うか（GlobeSources.satellite が在る時。初めは使う）
+	public func satellite(_ on: Bool) { painter.soon { ortho_satellite($0, on) } }
 	public func untap() { painter.soon { ortho_untap($0) } }
 	/// 今の眺めを、描く糸から渡す
 	public func spot(_ to: @escaping (GlobeSpot) -> Void) { painter.soon { [painter] in to(painter.sight($0)) } }

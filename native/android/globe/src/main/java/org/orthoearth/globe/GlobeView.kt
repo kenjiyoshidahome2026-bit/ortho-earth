@@ -33,8 +33,8 @@ data class Building(val height: Double?, val props: Map<String, String>)
 data class Tap(val spot: Spot?, val building: Building?, val feature: Feature? = null)
 /** 地図の追いかけ方：追いかけない・現在地を真ん中に・さらに向いている方を上に */
 enum class Follow { Off, Place, Heading }
-/** 束の在りか（フォルダか URL）。buildings＝先に書いた束から順に探す。places＝寄った時の地名（引いた時の地名は world が持つ）・words＝言語ごとの地名の表を並べた所・keep＝一度見た所を端末に控える上限（MB。0＝控えない）・alone＝通信をせず、控えた物だけで描く */
-data class Sources(val map: String, val patch: String? = null, val dem: String? = null, val world: String? = null, val coast: String? = null, val buildings: List<String> = emptyList(), val places: String? = null, val words: String? = null, val keep: Int = 300, val alone: Boolean = false)
+/** 束の在りか（フォルダか URL）。buildings＝先に書いた束から順に探す。places＝寄った時の地名（引いた時の地名は world が持つ）・words＝言語ごとの地名の表を並べた所・satellite＝引いた時に見せる衛星の絵・keep＝一度見た所を端末に控える上限（MB。0＝控えない）・alone＝通信をせず、控えた物だけで描く */
+data class Sources(val map: String, val patch: String? = null, val dem: String? = null, val world: String? = null, val coast: String? = null, val buildings: List<String> = emptyList(), val places: String? = null, val words: String? = null, val satellite: String? = null, val keep: Int = 300, val alone: Boolean = false)
 
 /** 絵の質と速さの加減。roads＝道の描き方（0 無し・1 Web 版と同じ・2 頂点の番号で引く・測る時だけ 3 塗らない・4 一色で塗る・5 地面の絵に描き込む）。budget＝GPU に置いてよいタイルの大きさ（バイト）。far＝遠くを粗くする強さ（0＝しない・0.7＝Web 版の低スペックモード）。trim＝道の帯の余白を詰める・thin＝遠くの道を細くし、細い種類から消す強さ。small＝画面でこの高さ（dp）に満たない建物は描かない・0＝建物を出さない。most＝一度に描く建物の三角形のおよその上限。ease＝重い時、動いている間だけ縁のなめらかさを切る・fps＝1 秒のコマの数の上限（画面に頼む。0＝頼まない）。lang＝地名を見せる言語（"ja" など・"local"＝土地の名前・空＝地名を出さない）・signs＝道路番号の標識を出す（Web 版と同じく、初めは出さない） */
 data class Tune(val samples: Int = 4, val aniso: Int = 8, val lean: Boolean = true, val roads: Int = 5, val budget: Long = 180L shl 20, val far: Double = 0.7, val trim: Boolean = true, val thin: Double = 2.0, val small: Double = 4.0, val most: Int = 400_000, val ease: Boolean = true, val fps: Int = 60, val lang: String = Locale.getDefault().language, val signs: Boolean = false)
@@ -93,6 +93,8 @@ class GlobeView(context: Context, private val sources: Sources, private val star
 	var onMove: ((View) -> Unit)? = null
 	/** 地図を押した（描く糸から）。建物が在れば、地図の上で色が付く。untap で消える */
 	var onTap: ((Tap) -> Unit)? = null
+	/** 引いた地図に衛星の絵を使うか（Sources.satellite が在る時。初めは使う） */
+	fun satellite(on: Boolean) = soon { Native.satellite(core, on) }
 	fun untap() = soon { Native.untap(core) }
 	private val five = DoubleArray(5)
 	private fun sight(): View {
@@ -198,7 +200,7 @@ class GlobeView(context: Context, private val sources: Sources, private val star
 	override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = run {
 		if (!holder.surface.isValid) return@run
 		if (core == 0L) {
-			val s = (listOf("map" to sources.map, "patch" to sources.patch, "dem" to sources.dem, "world" to sources.world, "coast" to sources.coast, "places" to sources.places, "words" to sources.words) + sources.buildings.map { "buildings" to it } + kept())
+			val s = (listOf("map" to sources.map, "patch" to sources.patch, "dem" to sources.dem, "world" to sources.world, "coast" to sources.coast, "places" to sources.places, "words" to sources.words, "satellite" to sources.satellite) + sources.buildings.map { "buildings" to it } + kept())
 				.filter { it.second != null }.joinToString("\n") { "${it.first}=${it.second}" }
 			core = Native.create(holder.surface, s, start.lon, start.lat, start.zoom, start.pitch, start.bearing, dpr, tune.samples, tune.aniso, tune.lean, tune.roads, tune.budget, tune.far, tune.trim, tune.thin, tune.small, tune.most, tune.ease, tune.lang, tune.signs)
 			Native.hot(core, power.currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE)

@@ -7,6 +7,7 @@ use crate::names::{Names, WORDED, Words};
 use crate::style::style;
 use geo_types::{Geometry, LineString};
 use std::collections::HashMap;
+use tiny_skia::{BlendMode, FilterQuality, Paint, Pattern, Pixmap, Rect, SpreadMode, Transform};
 use std::sync::{Arc, Condvar, Mutex};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -316,6 +317,22 @@ impl<'a> Bytes<'a> {
         Ok(())
     }
 }
+/// 絵のタイル（WebP か PNG。目録の format でなく中身で見分ける＝ブラウザと同じ）→ 濃さを掛けた RGBA
+fn picture(b: &[u8]) -> Res<Pixmap> {
+    if b.starts_with(b"\x89PNG") {
+        return Pixmap::decode_png(b).map_err(err);
+    }
+    let mut d = image_webp::WebPDecoder::new(std::io::Cursor::new(b)).map_err(err)?;
+    let (w, h) = d.dimensions();
+    let mut raw = vec![0; d.output_buffer_size().ok_or("the picture is too large")?];
+    d.read_image(&mut raw).map_err(err)?;
+    let n = if d.has_alpha() { 4 } else { 3 };
+    let mut out = Pixmap::new(w, h).ok_or("an empty picture")?;
+    for (o, p) in out.pixels_mut().iter_mut().zip(raw.chunks_exact(n)) {
+        *o = tiny_skia::ColorU8::from_rgba(p[0], p[1], p[2], if n == 4 { p[3] } else { 255 }).premultiply();
+    }
+    Ok(out)
+}
 /// タイル（MLT）→ 層。建物は decode_blocks で
 pub fn decode(bytes: &[u8]) -> Res<Tile> {
     use mlt_core::{Decoder, Layer as Mlt, LendingIterator, Parser, PropValueRef};
@@ -514,6 +531,8 @@ pub struct Sources {
     pub places: Option<String>,
     /// 言語ごとの地名の表を並べた所（<言語>.json）
     pub words: Option<String>,
+    /// 引いた時に見せる衛星の絵（WebP）。無ければ地図のまま
+    pub satellite: Option<String>,
     /// 取りに行った物を控えるフォルダ。None＝控えない
     pub keep: Option<Kept>,
 }
@@ -536,6 +555,7 @@ pub struct Data {
     coast: Option<Vectors>,
     blocks: Vec<Bundle>,
     places: Option<Bundle>,
+    satellite: Option<(Bundle, Lru<Pixmap>)>,
     words: Option<String>,
     pub keep: Option<Arc<Keep>>,
     pub attribution: Vec<String>,
@@ -561,8 +581,9 @@ impl Data {
         let coast = s.coast.as_ref().and_then(|u| Vectors::open(u, 40, keep).map_err(&mut note).ok());
         let blocks: Vec<Bundle> = s.buildings.iter().filter_map(|u| Bundle::open(u, "vector", keep).map_err(&mut note).ok()).collect();
         let places = s.places.as_ref().and_then(|u| Bundle::open(u, "vector", keep).map_err(&mut note).ok());
+        let satellite = s.satellite.as_ref().and_then(|u| Bundle::open(u, "raster", keep).map_err(&mut note).ok()).map(|b| (b, Lru::new(32)));
         let mut attribution: Vec<String> = vec![];
-        for b in [Some(&map.bundle), dem.first().map(|d| &d.0), world.as_ref().map(|v| &v.bundle), coast.as_ref().map(|v| &v.bundle)].into_iter().flatten().chain(&blocks).chain(&places) {
+        for b in [Some(&map.bundle), dem.first().map(|d| &d.0), world.as_ref().map(|v| &v.bundle), coast.as_ref().map(|v| &v.bundle)].into_iter().flatten().chain(&blocks).chain(&places).chain(satellite.as_ref().map(|s| &s.0)) {
             // 1 つの文に何件も並ぶ。同じ物は 1 度だけ（sources.ts の credits と同じ）
             for a in b.attribution().split(['·', '\n']).map(str::trim) {
                 if !a.is_empty() && !attribution.iter().any(|o| o == a) {
@@ -570,7 +591,64 @@ impl Data {
                 }
             }
         }
-        Ok(Data { map, patch, dem, world, coast, blocks, places, words: s.words.clone(), keep: keep.cloned(), attribution, problems })
+        Ok(Data { map, patch, dem, world, coast, blocks, places, satellite, words: s.words.clone(), keep: keep.cloned(), attribution, problems })
+    }
+    pub fn has_satellite(&self) -> bool {
+        self.satellite.is_some()
+    }
+    /// 衛星の絵を size 画素の 1 枚に組む（濃さを掛けた RGBA）。束の 1 枚は小さいので、細かい段の子を並べる。陸の外は透明・何も無ければ None
+    pub fn photo(&self, id: Id, size: u32) -> Option<Vec<u8>> {
+        let (bundle, tiles) = self.satellite.as_ref()?;
+        let width = bundle.width().max(1);
+        let most = *bundle.orders.last()?;
+        let k = most.min(id.order + (size as f64 / width as f64).log2().round().max(0.0) as u32);
+        let read = |id: Id| tiles.get(id, || bundle.tile(id)?.map(|b| picture(&b)).transpose());
+        let m = 1u32 << k.saturating_sub(id.order);
+        let (_, ix, iy) = id.cell();
+        // [元の絵, その中で使う範囲の始まり（割合）と幅, 置く所]
+        let piece = |i: u32| {
+            let (u, v) = (i % m, i / m);
+            let face = id.cell().0;
+            let t = if k >= id.order { Id::of(k, face, ix * m + u, iy * m + v) } else { id.up(id.order - k) };
+            // 読めなければ、粗い段の同じ所を引き伸ばして埋める
+            for d in 0..=k {
+                match read(t.up(d)) {
+                    Ok(p) => return p.map(|p| (p, t, d, u, v)),
+                    Err(e) => log::warn!("satellite: {e}"),
+                }
+            }
+            None
+        };
+        let got: Vec<_> = std::thread::scope(|s| {
+            let all: Vec<_> = (0..m * m).map(|i| s.spawn(move || piece(i))).collect();
+            all.into_iter().filter_map(|t| t.join().ok().flatten()).collect()
+        });
+        if got.is_empty() {
+            return None;
+        }
+        let mut out = Pixmap::new(size, size)?;
+        let s = size as f64 / m as f64;
+        for (p, t, d, u, v) in got {
+            // 置く絵の段から見た、この 1 枚の大きさと場所
+            let from = t.up(d);
+            let n = (1u64 << (id.order.max(k) - from.order)) as f64;
+            let (_, fx, fy) = from.cell();
+            let (x, y) = if k >= id.order { ((ix * m + u) as f64, (iy * m + v) as f64) } else { (ix as f64, iy as f64) };
+            let wide = s * n;
+            let (left, top) = (u as f64 * s, v as f64 * s);
+            let at = (left - (x - fx as f64 * n) * s, top - (y - fy as f64 * n) * s);
+            let k = (wide / p.width() as f64) as f32;
+            let paint = Paint {
+                shader: Pattern::new(p.as_ref().as_ref(), SpreadMode::Pad, if k == 1.0 { FilterQuality::Nearest } else { FilterQuality::Bilinear }, 1.0, Transform::from_row(k, 0.0, 0.0, k, at.0 as f32, at.1 as f32)),
+                blend_mode: BlendMode::Source,
+                anti_alias: false,
+                ..Default::default()
+            };
+            if let Some(r) = Rect::from_xywh(left as f32, top as f32, s as f32, s as f32) {
+                out.fill_rect(r, &paint, Transform::identity(), None);
+            }
+        }
+        Some(out.take())
     }
     /// 地名の束が持つ段と、引いた時の地名（段 0）が在るか
     pub fn place_orders(&self) -> (Vec<u32>, bool) {
@@ -782,5 +860,40 @@ impl Heights {
             _ => t.h[(j.clamp(0, w - 1) * w + i.clamp(0, w - 1)) as usize],
         };
         if v.is_nan() { 0.0 } else { v as f64 }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// 見本の衛星の絵：陸に色が付き、海は透ける。隣の段を並べた物と、引き伸ばした物が同じ所に在る
+    #[test]
+    fn satellite_pictures_are_put_together() {
+        let at = |n: &str| format!("{}/../../v3/public/demo/{n}", env!("CARGO_MANIFEST_DIR"));
+        let data = Data::open(&Sources { map: at("map"), satellite: Some(at("satellite")), ..Default::default() }).unwrap();
+        assert!(data.has_satellite() && data.problems.is_empty(), "{:?}", data.problems);
+        let (b, _) = data.satellite.as_ref().unwrap();
+        picture(&b.tile(Id::new(0, 4)).unwrap().unwrap()).unwrap();
+        // 大陸の中と、太平洋の真ん中
+        let px = |order: u32, lon: f64, lat: f64| {
+            let (f, x, y) = crate::math::lon_lat_to_xyf(lon, lat);
+            let n = (1u32 << order) as f64;
+            let p = data.photo(Id::of(order, f, (x * n) as u32, (y * n) as u32), 512)?;
+            let i = (((y * n).fract() * 512.0) as usize * 512 + ((x * n).fract() * 512.0) as usize) * 4;
+            Some([p[i], p[i + 1], p[i + 2], p[i + 3]])
+        };
+        let all: Vec<_> = [0, 1, 2, 4, 6].iter().map(|&o| px(o, 100.0, 40.0).unwrap()).collect();
+        println!("{all:?}");
+        assert!(all.iter().all(|c| c[3] > 200 && c[0].abs_diff(all[0][0]) < 40), "{all:?}");
+        assert!(px(2, -150.0, 20.0).is_none_or(|c| c[3] < 50));
+    }
+    /// 配信の束は WebP（圧縮で少し色がずれる。透けも持つ）
+    #[test]
+    fn webp_is_read() {
+        let h = "524946466200000057454250565038580a000000100000000f00000f0000414c504812000000010f30ff1111422c98cc5fba3b8388fe872e565038202a0000003001009d012a1000100001402625a000037000fef71bffff6d679fffe7603fef37fffd26afffa3d00000";
+        let b: Vec<u8> = (0..h.len() / 2).map(|i| u8::from_str_radix(&h[i * 2..i * 2 + 2], 16).unwrap()).collect();
+        let p = picture(&b).unwrap();
+        let (a, c) = (p.pixel(2, 8).unwrap(), p.pixel(13, 8).unwrap());
+        assert!(p.width() == 16 && a.alpha() == 0 && c.alpha() == 255);
+        assert!(c.red().abs_diff(200) < 12 && c.green().abs_diff(100) < 12 && c.blue().abs_diff(40) < 12, "{c:?}");
     }
 }

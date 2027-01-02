@@ -92,6 +92,8 @@ pub struct Globe {
     pub overlays: overlay::Overlays,
     /// 現在地と、歩いた跡
     pub here: here::Here,
+    /// 引いた地図に衛星の絵を使う（束が在る時）
+    pub satellite: bool,
     /// 重い時、動いている間だけ縁のなめらかさを切る
     pub ease: bool,
     /// 端末が熱い。ease なら、動いている間は初めから軽く描く
@@ -147,7 +149,7 @@ impl Globe {
         let labels = names.and_then(|(lang, ink)| Labels::new(data.clone(), lang, ink, o.dpr, o.signs, arrived.clone()));
         let overlays = overlay::Overlays::new(arrived.clone());
         let tiles = Tiles::new(data.clone(), gpu.loader(), o.dpr, o.workers, o.budget, o.far, o.bake, overlays.scene(), arrived.clone());
-        Ok(Globe { camera: Camera::new(view), gpu, tiles, towns, labels, small: o.small, dpr: o.dpr, attribution, problems, keep, held: false, held_bytes: (0, 0), heard: 0, glide: Default::default(), fly: None, data, chosen: Default::default(), arrived, overlays, here: Default::default(), ease: false, hot: false, staying: true, last: None, pace: Pace::default(), next: None, spent: [0.0; 4] })
+        Ok(Globe { camera: Camera::new(view), gpu, tiles, towns, labels, small: o.small, dpr: o.dpr, attribution, problems, keep, held: false, held_bytes: (0, 0), heard: 0, glide: Default::default(), fly: None, data, chosen: Default::default(), arrived, overlays, here: Default::default(), satellite: true, ease: false, hot: false, staying: true, last: None, pace: Pace::default(), next: None, spent: [0.0; 4] })
     }
     /// この眺めにする
     pub fn look(&mut self, view: View) {
@@ -293,6 +295,8 @@ impl Globe {
         let clearance = (h - self.tiles.height_at(lon, lat)).max(1.0);
         let picked = self.tiles.pick(&eye, self.camera.view.zoom, clearance);
         let View { zoom, pitch, .. } = self.camera.view;
+        let [near, far] = ground::SATELLITE;
+        self.gpu.satellite = if self.satellite && self.data.has_satellite() { 1.0 - math::smoothstep(near, far, zoom) } else { 0.0 };
         let mut rule = Rule::new(&eye, zoom, pitch, self.small);
         let tiles = &mut self.tiles;
         let (lots, growing) = self.towns.as_mut().map_or_else(Default::default, |t| t.pick(&eye, zoom, &mut rule, |id| tiles.sphere(id)));

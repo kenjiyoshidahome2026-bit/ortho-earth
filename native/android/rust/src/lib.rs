@@ -270,6 +270,11 @@ extern "system" fn Java_org_orthoearth_globe_Native_saveList(mut env: JNIEnv, _:
         Ok(env.new_string(t).map_err(|e| e.to_string())?.into_raw())
     })
 }
+/// 引いた地図に衛星の絵を使うか
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_orthoearth_globe_Native_satellite(mut env: JNIEnv, _: JClass, at: jlong, on: jboolean) {
+    guard(&mut env, (), |_| Ok(app(at)?.satellite(on != 0)))
+}
 /// データを重ねる。bytes が無ければ path のファイルを読む
 #[unsafe(no_mangle)]
 extern "system" fn Java_org_orthoearth_globe_Native_lay(mut env: JNIEnv, _: JClass, at: jlong, name: JString, bytes: JByteArray, path: JString, style: JString) {

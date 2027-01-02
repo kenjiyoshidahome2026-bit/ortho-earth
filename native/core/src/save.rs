@@ -266,7 +266,7 @@ impl Shared {
         let s = &self.sources;
         let mut bundles = vec![];
         let mut jobs = vec![];
-        let urls = [(Some(&s.map), "vector", Some(2)), (s.patch.as_ref(), "vector", Some(2)), (s.coast.as_ref(), "vector", None), (s.dem.as_ref(), "raster-dem", Some(3)), (s.places.as_ref(), "vector", None)];
+        let urls = [(Some(&s.map), "vector", Some(2)), (s.patch.as_ref(), "vector", Some(2)), (s.coast.as_ref(), "vector", None), (s.dem.as_ref(), "raster-dem", Some(3)), (s.places.as_ref(), "vector", None), (s.satellite.as_ref(), "raster", Some(2))];
         let urls = urls.into_iter().chain(s.buildings.iter().map(|b| (Some(b), "vector", None)));
         for (i, (url, kind, world)) in urls.enumerate() {
             let Some(url) = url else { continue };

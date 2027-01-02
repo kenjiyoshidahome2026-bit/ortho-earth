@@ -157,6 +157,11 @@ impl<W: Window> Host<W> {
         }
         self.dirty.store(true, Ordering::Release);
     }
+    /// 引いた地図に衛星の絵を使うか
+    pub fn satellite(&mut self, on: bool) {
+        self.globe.satellite = on;
+        self.dirty.store(true, Ordering::Release);
+    }
     pub fn held(&mut self, held: bool) {
         self.globe.hold(held);
         self.dirty.store(true, Ordering::Release);
@@ -343,7 +348,7 @@ impl<W: Window> Host<W> {
 pub fn sources(list: &str) -> Result<Sources, String> {
     let find = |k: &str| list.lines().find_map(|l| l.split_once('=').filter(|p| p.0 == k)).map(|p| p.1.to_string());
     let keep = find("keep").map(|dir| Kept { dir, most: find("keep-mb").and_then(|n| n.parse().ok()).unwrap_or(300u64) << 20, alone: find("alone").is_some(), saved: find("saved") });
-    Ok(Sources { map: find("map").ok_or("no map bundle")?, patch: find("patch"), dem: find("dem"), world: find("world"), coast: find("coast"), buildings: list.lines().filter_map(|l| l.strip_prefix("buildings=")).map(String::from).collect(), places: find("places"), words: find("words"), keep })
+    Ok(Sources { map: find("map").ok_or("no map bundle")?, patch: find("patch"), dem: find("dem"), world: find("world"), coast: find("coast"), buildings: list.lines().filter_map(|l| l.strip_prefix("buildings=")).map(String::from).collect(), places: find("places"), words: find("words"), satellite: find("satellite"), keep })
 }
 /// 道の描き方の番号（アプリから渡す物）
 pub fn roads(n: i32) -> gpu::Roads {

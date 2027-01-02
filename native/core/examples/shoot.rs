@@ -77,7 +77,7 @@ fn main() {
         let d = format!("{root}/{name}");
         (d.starts_with("http") || std::path::Path::new(&d).exists()).then_some(d)
     };
-    let sources = Sources { map: here("map").expect("a map bundle"), patch: None, dem: here("dem"), world: here("world"), coast: here("coast"), buildings: here("buildings").into_iter().collect(), places: here("places"), words: here("places/words"), keep: None };
+    let sources = Sources { map: here("map").expect("a map bundle"), patch: None, dem: here("dem"), world: here("world"), coast: here("coast"), buildings: here("buildings").into_iter().collect(), places: here("places"), words: here("places/words"), satellite: here("satellite"), keep: None };
     let start = View { zoom: v[0], lat: v[1], lon: v[2], pitch: v[3], bearing: v[4] };
     let o = Options { dpr, workers: 4, budget: 512 << 20, far: nums(at(7, "0.7"), 'x')[0], small: nums(at(10, "4"), 'x')[0], most: nums(at(11, "400000"), 'x')[0] as u32, bake: ROADS[at(6, "5").parse::<usize>().unwrap()].bake(), signs: std::env::var("SIGNS").is_ok() };
     let font = at(13, "/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf");

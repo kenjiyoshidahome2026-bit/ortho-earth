@@ -502,6 +502,10 @@ impl Bundle {
     pub fn attribution(&self) -> &str {
         self.catalog["attribution"].as_str().or(self.catalog["source"].as_str()).unwrap_or("")
     }
+    /// 絵 1 枚の 1 辺（画素）
+    pub fn width(&self) -> u32 {
+        self.catalog["width"].as_u64().unwrap_or(256) as u32
+    }
     /// 番地のタイルの中身。束に無ければ None
     pub fn tile(&self, id: Id) -> Res<Option<Vec<u8>>> {
         let (_, x, y) = id.cell();

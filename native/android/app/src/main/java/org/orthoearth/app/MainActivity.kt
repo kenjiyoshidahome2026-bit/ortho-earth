@@ -40,6 +40,7 @@ import org.orthoearth.globe.View
  * --ei keep 0＝見た所を端末に控えない（300＝上限の MB）・--ez alone true＝通信をせず、控えた物だけで描く。
  * --ez walk true＝歩いたふりをして、跡と追いかけを見る（位置の許可は要らない）。
  * --es lay demo＝見本の図形を重ねる・--es lay <アプリが読めるファイル>＝それを重ねる（GeoJSON・GeoPBF）。
+ * --ez sat false＝引いた時も衛星の絵を使わない。
  * --ez signs false＝道路番号の標識を出さない。
  * --ez still true＝決まった眺めで止まって測る。--ei samples 1・--ei aniso 2・--ez lean false・--ei roads 1・--ei budget 200（MB）・--ef far 0・--ez trim false・--ef thin 0・--ef small 0・--ei most 500000・--ez ease false・--ei fps 0で加減を変える
  */
@@ -58,7 +59,7 @@ class MainActivity : Activity() {
 		val r2 = "https://r2.equaltiles.org/GIS/hpx/"
 		val sources = Sources(r2 + "jtrial-parts/base", r2 + "jtrial/world/roads-patch", r2 + "jtrial-parts/dem", world.path, r2 + "jtrial/world/coast",
 			listOf(r2 + "jtrial/world/buildings-far", r2 + "jtrial-parts/buildings-patch", r2 + "jtrial-parts/buildings"),
-			r2 + "jtrial/world/places", r2 + "jtrial/world/places/words", intent.getIntExtra("keep", 300), intent.getBooleanExtra("alone", false))
+			r2 + "jtrial/world/places", r2 + "jtrial/world/places/words", if (intent.getBooleanExtra("sat", true)) r2 + "jtrial/world/sentinel2" else null, intent.getIntExtra("keep", 300), intent.getBooleanExtra("alone", false))
 		val bench = intent.getBooleanExtra("bench", false)
 		val still = intent.getBooleanExtra("still", false)
 		val web = intent.getBooleanExtra("web", false)

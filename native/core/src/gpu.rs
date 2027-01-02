@@ -19,7 +19,7 @@ pub struct Mesh {
     ranges: Vec<[u32; 2]>,
     group: BindGroup,
     /// 地面の絵と傾きの絵（重ねるデータを貼り替える時に、組み直す）
-    views: [TextureView; 2],
+    views: [TextureView; 3],
     /// 重ねるデータの絵が在るか・その大きさ
     laid: bool,
     skin_bytes: u64,
@@ -114,13 +114,15 @@ impl Loader {
         let view = |t: &Texture| t.create_view(&Default::default());
         let (a, b) = (view(&picture), view(&slope));
         let skin = skin.map(|s| self.cover(&mut enc, s));
-        let group = self.group(&[a.clone(), b.clone()], skin.as_ref());
-        let bytes = (TEX * TEX * 4 * 4 / 3 + g.slope.1.len() * 2) as u64 + vertices.size() + lines.as_ref().map_or(0, |l| l.0.size());
-        (Mesh { vertices, lines, ranges: g.lines.ranges.clone(), group, views: [a, b], laid: skin.is_some(), skin_bytes: skin.as_ref().map_or(0, |s| s.bytes), bytes: bytes + skin.map_or(0, |s| s.bytes) }, enc.finish())
+        let photo = g.photo.as_ref().map(|p| self.cover(&mut enc, p));
+        let views = [a, b, photo.as_ref().map_or(&self.blank, |p| &p.view).clone()];
+        let group = self.group(&views, skin.as_ref());
+        let bytes = (TEX * TEX * 4 * 4 / 3 + g.slope.1.len() * 2) as u64 + vertices.size() + lines.as_ref().map_or(0, |l| l.0.size()) + photo.map_or(0, |p| p.bytes);
+        (Mesh { vertices, lines, ranges: g.lines.ranges.clone(), group, views, laid: skin.is_some(), skin_bytes: skin.as_ref().map_or(0, |s| s.bytes), bytes: bytes + skin.map_or(0, |s| s.bytes) }, enc.finish())
     }
-    fn group(&self, [picture, slope]: &[TextureView; 2], skin: Option<&Skin>) -> BindGroup {
+    fn group(&self, [picture, slope, photo]: &[TextureView; 3], skin: Option<&Skin>) -> BindGroup {
         let t = BindingResource::TextureView;
-        bind(&self.device, &self.pic_layout, &[t(picture), BindingResource::Sampler(&self.sampler), t(slope), t(&self.blank), t(skin.map_or(&self.blank, |s| &s.view))])
+        bind(&self.device, &self.pic_layout, &[t(picture), BindingResource::Sampler(&self.sampler), t(slope), t(photo), t(skin.map_or(&self.blank, |s| &s.view))])
     }
     /// 重ねるデータの絵だけを貼り替える
     pub fn dress(&self, m: &mut Mesh, skin: Option<Skin>) {
@@ -169,9 +171,12 @@ pub struct Gpu {
     sampler: Sampler,
     pic_layout: BindGroupLayout,
     blank: TextureView,
-    /// [ふだん, 重ねるデータの在るタイル]
-    ground: [[RenderPipeline; 2]; 2],
-    road: [RenderPipeline; 2],
+    /// [ふだん, 重ねるデータの在るタイル, 衛星の絵の出る zoom]
+    ground: [[RenderPipeline; 2]; 3],
+    /// [ふだん, 衛星の絵の出る zoom]
+    road: [[RenderPipeline; 2]; 2],
+    /// 衛星の絵の濃さ 0〜1
+    pub satellite: f64,
     town: [RenderPipeline; 2],
     rule: Buffer,
     rule_group: BindGroup,
@@ -388,6 +393,8 @@ const EARLY: [[&str; 2]; 5] = [
 ];
 /// 重ねるデータを見せるシェーダーの印
 const LAID: &str = "\n// laid\n";
+/// 衛星の絵を見せるシェーダーの印
+const SEEN: &str = "\n// satellite\n";
 fn lean(code: &str) -> String {
     let code = OFF.iter().fold(code.to_string(), |c, o| c.replace(o, "0.0"));
     EARLY.iter().fold(code, |c, [a, b]| c.replace(a, b))
@@ -432,11 +439,16 @@ impl Gpu {
         let shift = [attr(3, 0, Float32x4), attr(4, 16, Float32x3)];
         let buffer = |array_stride, step_mode, attributes| Some(VertexBufferLayout { array_stride, step_mode, attributes });
         let pipe = |code: &str, layouts: &[Option<&BindGroupLayout>], buffers: &[Option<VertexBufferLayout>], solid: bool, line: Option<PrimitiveTopology>, mark: Option<CompareFunction>| {
-            let code = match tune.lean {
-                true if code.contains(LAID) => lean(&code.replace("F.veil.z", "1.0")),
-                true => lean(code),
-                false => code.to_string(),
-            };
+            let mut code = code.to_string();
+            if tune.lean {
+                if code.contains(LAID) {
+                    code = code.replace("F.veil.z", "1.0");
+                }
+                if code.contains(SEEN) {
+                    code = code.replace("F.grow.w", "F.grow.a"); // 同じ値の別の呼び名＝lean に消されない
+                }
+                code = lean(&code);
+            }
             let module = device.create_shader_module(ShaderModuleDescriptor { label: None, source: ShaderSource::Wgsl(code.into()) });
             let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: layouts, immediate_size: 0 });
             let face = match (solid, line) {
@@ -482,7 +494,7 @@ impl Gpu {
         };
         use VertexStepMode::{Instance, Vertex as Each};
         let code = include_str!("../shaders/ground.wgsl").replace("F.over.w > 0.0 && ink.a", if tune.thin < 0.0 { "false && ink.a" } else { "F.over.w > 0.0 && ink.a" });
-        let ground = [code.clone(), code + LAID].map(|code| pipe(
+        let ground = [code.clone(), code.clone() + LAID, code + LAID + SEEN].map(|code| pipe(
             &code,
             &[Some(&frame_layout), Some(&pic_layout)],
             &[buffer(size_of::<Vertex>() as u64, Each, &corner), buffer(32, Instance, &place)],
@@ -499,9 +511,8 @@ impl Gpu {
         }
         code = code.replace("let hw = ", "var hw = ").replace("let pad = ", "var pad = ").replace("let tip = ", "var tip = ");
         code = TAPER.iter().fold(code, |c, [a, b]| c.replace(a, b));
-        let code = code.as_str();
-        let road = if tune.roads != Roads::Copies {
-            let mut code = pulled(code);
+        let road = [code.clone(), code + SEEN].map(|code| if tune.roads != Roads::Copies {
+            let mut code = pulled(&code);
             if let Some([a, b]) = probe(tune.roads) {
                 assert!(code.contains(a));
                 code = code.replace(a, b);
@@ -510,8 +521,8 @@ impl Gpu {
             pipe(&code, &layouts, &[None, buffer(0, Instance, &shift)], false, Some(PrimitiveTopology::TriangleList), None)
         } else {
             let buffers = [buffer(size_of::<Segment>() as u64, Instance, &segment), buffer(0, Instance, &shift)];
-            pipe(code, &[Some(&frame_layout), Some(&kind_layout)], &buffers, false, Some(PrimitiveTopology::TriangleStrip), None)
-        };
+            pipe(&code, &[Some(&frame_layout), Some(&kind_layout)], &buffers, false, Some(PrimitiveTopology::TriangleStrip), None)
+        });
         let corner = vertex_attr_array![0 => Sint16x4, 1 => Float32];
         let lot = vertex_attr_array![2 => Float32x4, 3 => Float32x4];
         let rule_layout = layout(&[(ShaderStages::VERTEX, uniform(false, 32))]);
@@ -610,7 +621,7 @@ impl Gpu {
                 period: queue.get_timestamp_period(),
             }
         });
-        Gpu { device, queue, samples, light: false, roads: tune.roads, thin: tune.thin.abs() as f64, line_layout, quads, load: (0, 0), depth_format, frame, frame_group, kinds, offsets, grid, grid_count, sampler, pic_layout, blank, ground, road, town, label, here, marks, sheet, rule, rule_group, lots, sky, targets: [None, None], copies: vec![], clock }
+        Gpu { device, queue, samples, light: false, roads: tune.roads, thin: tune.thin.abs() as f64, line_layout, quads, load: (0, 0), depth_format, frame, frame_group, kinds, offsets, grid, grid_count, sampler, pic_layout, blank, ground, road, satellite: 0.0, town, label, here, marks, sheet, rule, rule_group, lots, sky, targets: [None, None], copies: vec![], clock }
     }
     /// 直近に測れた、GPU が 1 コマを描いた時間（ms）。測れない端末では 0
     pub fn gpu_ms(&self) -> f64 {
@@ -681,7 +692,7 @@ impl Gpu {
             })
             .collect();
         self.queue.write_buffer(&self.lots, 0, bytemuck::cast_slice(&off));
-        self.queue.write_buffer(&self.frame, 0, bytemuck::cast_slice(&uniforms(eye, clearance, green, self.thin)));
+        self.queue.write_buffer(&self.frame, 0, bytemuck::cast_slice(&uniforms(eye, clearance, green, self.thin, self.satellite)));
         let off: Vec<[f32; 8]> = items
             .iter()
             .map(|t| {
@@ -756,9 +767,10 @@ impl Gpu {
             p.set_vertex_buffer(1, self.offsets.slice(..));
             let mut laid = None;
             for (i, t) in (0..).zip(items) {
-                if laid != Some(t.mesh.laid) {
-                    p.set_pipeline(&self.ground[t.mesh.laid as usize][self.light as usize]);
-                    laid = Some(t.mesh.laid);
+                let how = if self.satellite > 0.0 { 2 } else { t.mesh.laid as usize };
+                if laid != Some(how) {
+                    p.set_pipeline(&self.ground[how][self.light as usize]);
+                    laid = Some(how);
                 }
                 p.set_stencil_reference(t.rank);
                 p.set_bind_group(1, &t.mesh.group, &[]);
@@ -766,7 +778,7 @@ impl Gpu {
                 p.draw_indexed(0..self.grid_count, 0, i..i + 1);
             }
             // 道：縁を全部敷いてから、種類の低い順に中を塗る（タイルを跨いでも重なりの順が同じ）
-            p.set_pipeline(&self.road[self.light as usize]);
+            p.set_pipeline(&self.road[(self.satellite > 0.0) as usize][self.light as usize]);
             let pulled = self.roads != Roads::Copies;
             if pulled {
                 p.set_index_buffer(self.quads.slice(..), IndexFormat::Uint16);
@@ -866,7 +878,7 @@ fn flat(size: u32, mip_level_count: u32, format: TextureFormat) -> TextureDescri
     }
 }
 /// シェーダーの Frame（並びは v3/src/shaders.ts の struct Frame）。太陽光・影・雲・衛星の絵・配色テーマは切ってある
-fn uniforms(eye: &Eye, clearance: f64, green: f64, thin: f64) -> Vec<f32> {
+fn uniforms(eye: &Eye, clearance: f64, green: f64, thin: f64, satellite: f64) -> Vec<f32> {
     let (r, u, f) = (eye.right, eye.up, eye.fwd);
     let (sx, sy) = (2.0 * eye.focal / eye.w, 2.0 * eye.focal / eye.h);
     let near = (clearance * 0.2).clamp(0.5, 1e5);
@@ -885,7 +897,7 @@ fn uniforms(eye: &Eye, clearance: f64, green: f64, thin: f64) -> Vec<f32> {
     let c = style().building;
     v.extend([c[0], c[1], c[2], 0.85 * (1.0 - smoothstep(2e5, 2e6, alt))]); // tone
     v.extend([(meters_per_pixel(0.0) * eye.focal).log2(), eye.focal, green, 0.0]); // more
-    v.extend([0.0; 4]); // grow
+    v.extend([0.0, 0.0, 0.0, satellite]); // grow
     v.extend([sun[0], sun[1], sun[2], 0.0]); // light
     v.extend([eye.pos[0], eye.pos[1], eye.pos[2], 0.0]); // home
     v.extend([0.0, 1.0 - smoothstep(5e8, 5e9, alt), 0.0, 1.0]); // space

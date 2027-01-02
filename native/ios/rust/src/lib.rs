@@ -266,6 +266,10 @@ extern "C" fn ortho_save_state(at: *mut App, to: *mut c_char, room: usize) -> us
 extern "C" fn ortho_save_list(at: *mut App, to: *mut c_char, room: usize) -> usize {
     guard(0, || Ok(copy(&app(at)?.save_list(), to, room)))
 }
+#[unsafe(no_mangle)]
+extern "C" fn ortho_satellite(at: *mut App, on: bool) {
+    guard((), || Ok(app(at)?.satellite(on)))
+}
 /// データを重ねる。data が空なら、path のファイルを読む。data は写し取る
 #[unsafe(no_mangle)]
 extern "C" fn ortho_lay(at: *mut App, name: *const c_char, data: *const u8, size: usize, path: *const c_char, style: *const c_char) {

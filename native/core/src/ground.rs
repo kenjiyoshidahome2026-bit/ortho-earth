@@ -23,6 +23,8 @@ pub struct Ground {
     pub lines: Lines,
     /// RGBA の絵。大きい方から 1 画素まで
     pub picture: Vec<Vec<u8>>,
+    /// 衛星の絵（引いた段だけ）
+    pub photo: Option<Vec<Vec<u8>>>,
     /// 傾きの絵の 1 辺と、half float の組
     pub slope: (usize, Vec<u16>),
     /// 格子の高さ（m・(GRID+1)²・行＝v）
@@ -36,7 +38,18 @@ pub enum Bake {
     Most,
     All,
 }
+/// 衛星の絵が地図へ溶ける zoom（v3 の style.ts の SATELLITE.fade）
+pub const SATELLITE: [f64; 2] = [6.0, 7.2];
 pub fn build(data: &Data, id: Id, dpr: f64, bake: Bake) -> Res<Ground> {
+    std::thread::scope(|s| {
+        // 地図のタイルと同時に取る
+        let photo = (data.has_satellite() && (id.order == 0 || tile_zoom(id.order - 1, dpr) < SATELLITE[1] + 0.35)).then(|| s.spawn(|| data.photo(id, TEX as u32).map(|p| mips(vec![p]))));
+        let mut g = plain(data, id, dpr, bake)?;
+        g.photo = photo.and_then(|p| p.join().ok().flatten());
+        Ok(g)
+    })
+}
+fn plain(data: &Data, id: Id, dpr: f64, bake: Bake) -> Res<Ground> {
     let layers = data.layers(id)?;
     let dem = data.heights(id)?;
     let land = land_mask(layers.get("earth"), id);
@@ -47,7 +60,7 @@ pub fn build(data: &Data, id: Id, dpr: f64, bake: Bake) -> Res<Ground> {
     let range = heights.iter().fold((f64::MAX, f64::MIN), |(a, b), &h| (a.min(h as f64), b.max(h as f64)));
     let vertices = mesh(id, &heights, &raw);
     let lines = lines::build(&[layers.get("roads"), layers.get("lines")], id, dpr, &vertices, bake);
-    Ok(Ground { lines, picture: mips((0..if bake != Bake::Off { DRAWN + 1 } else { 1 }).map(|l| paint(&layers, id, dpr, if l < DRAWN { bake } else { Bake::Off }, l)).collect()), slope: slope(&dem, id), vertices, heights, range })
+    Ok(Ground { lines, picture: mips((0..if bake != Bake::Off { DRAWN + 1 } else { 1 }).map(|l| paint(&layers, id, dpr, if l < DRAWN { bake } else { Bake::Off }, l)).collect()), photo: None, slope: slope(&dem, id), vertices, heights, range })
 }
 fn land_mask(earth: Option<&Found>, id: Id) -> Vec<bool> {
     let n = GRID + 1;

@@ -38,6 +38,7 @@ internal object Native {
 	@JvmStatic external fun saveStop(at: Long)
 	@JvmStatic external fun saveState(at: Long): String
 	@JvmStatic external fun saveList(at: Long): String
+	@JvmStatic external fun satellite(at: Long, on: Boolean)
 	@JvmStatic external fun lay(at: Long, name: String, bytes: ByteArray?, path: String, style: String)
 	@JvmStatic external fun layer(at: Long, what: Int, name: String, style: String): String
 	@JvmStatic external fun layers(at: Long): String
