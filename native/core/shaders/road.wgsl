@@ -232,8 +232,8 @@ struct Kind { id: vec4u, /** w＝1 なら、この色で（配色テーマ） */
 @group(1) @binding(0) var<uniform> KIND: Kind;   // id.x＝道の種類・y＝縁なら 1
 struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) p: vec3f, @location(2) @interpolate(flat) size: vec2f, @location(3) @interpolate(flat) run: vec4f, @location(4) lon: f32, @location(6) fade: f32 };
 fn bore(up: vec3f) -> f32 { return smoothstep(0.50, 0.82, -dot(F.fwd.xyz, up)); }   // 地中のトンネルの濃さ（tunnel.ts の boreFade）
-@vertex fn vs(@builtin(vertex_index) i: u32, @location(0) a0: vec3f, @location(1) b0: vec3f, @location(2) run: vec4f, @location(3) offset: vec4f, @location(4) up0: vec4f) -> V {   // up0.w＝0 なら、手前の道は地面の絵に描き込んである
-	let K = KIND.id; let ca = chart(a0 + offset.xyz, offset.xyz, offset.w > 2.0); let cb = chart(b0 + offset.xyz, offset.xyz, offset.w > 2.0); let a = ca.xyz; let b = cb.xyz; let up = normalize(mix(up0.xyz, -F.fwd.xyz, F.chart.w)); let ab = b - a; let len = max(length(ab), 1e-4); let dir = ab / len; let side = normalize(cross(up, dir));
+@vertex fn vs(@builtin(vertex_index) i: u32, @location(0) a0: vec3f, @location(1) b0: vec3f, @location(2) run: vec4f, @location(3) offset: vec4f, @location(4) up0: vec3f) -> V {
+	let K = KIND.id; let ca = chart(a0 + offset.xyz, offset.xyz, offset.w > 2.0); let cb = chart(b0 + offset.xyz, offset.xyz, offset.w > 2.0); let a = ca.xyz; let b = cb.xyz; let up = normalize(mix(up0, -F.fwd.xyz, F.chart.w)); let ab = b - a; let len = max(length(ab), 1e-4); let dir = ab / len; let side = normalize(cross(up, dir));
 	let q = vec2f(f32(i & 1u), f32(i >> 1u)); let end = select(a, b, q.x > 0.5);
 	let far = away(end); let z = F.more.x - log2(far) - F.over.w * log2(max(far / (1.3 * F.chart.z), 1.0)); let px = far / F.more.y;   // px＝この場所の 1 画素（CSS）の m
 	var w = width(K.x, z) * smoothstep(begin(K.x, z) - soft(K.x, z), begin(K.x, z), z) * (1.0 - smoothstep(ends(K.x, z), ends(K.x, z) + 1.0, z));
@@ -241,7 +241,7 @@ fn bore(up: vec3f) -> f32 { return smoothstep(0.50, 0.82, -dot(F.fwd.xyz, up)); 
 	if (run.y > 0.5 && z < 13.0) { w = 0.0; }
 	let sunk = run.y >= 2.0; let clear = select(1.0, bore(up), sunk); if (clear <= 0.0) { w = 0.0; }
 	let flatness = max(abs(dot(normalize(end), up)), 0.08); let off = far / F.chart.z;   // off＝注視点までの何倍の遠さか
-	var fade = mix(smoothstep(1.05, 1.3, off), 1.0, max(up0.w, f32(sunk)));
+	var fade = 1.0;
 	// 傾けた画面の遠く：横へ走る線だけが薄くなり、奥へ向かう部分が切れ端に見える＝奥行きで縮んだ太さで、向きに関係なく同じだけ薄くして消す
 	if (F.over.w > 0.0 && F.chart.w <= 0.0) { fade *= mix(1.0, smoothstep(0.05, 0.45, w * flatness), smoothstep(1.3, 2.0, off)) * (1.0 - smoothstep(1.8, 2.3, off)); }
 	if (fade <= 0.004) { w = 0.0; }

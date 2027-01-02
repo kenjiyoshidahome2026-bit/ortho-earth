@@ -30,7 +30,7 @@ pub struct Road {
     pub edge: Option<(Rgb, Stops)>,
 }
 impl Road {
-    /// 地面の絵だけに描く種類か。残り（高速道路と境）は、遠くで線に替わる
+    /// 地面の絵だけに描く種類か。残り（高速道路と境）は、いつも線＝絵に描くと、橋や高架の形に隠れる
     pub fn inked(&self) -> bool {
         self.kinds.iter().any(|k| ["path", "minor_road", "major_road", "rail"].contains(&k.as_str()))
     }
