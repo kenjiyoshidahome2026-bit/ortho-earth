@@ -2372,6 +2372,7 @@ export class Globe {
 		if (tiles && (photo < 1 || spread > 0 || z > this.ball[0] - 0.4 || this.dressed) && this.cam.radius > 1.5) {
 			if (this.dest) tiles.aim(this.dest.eye(), this.dest.view.zoom);
 			tiles.lite = this.lite;
+			tiles.setPave(earth && this.lite && !this.theme_ && this.shown_.road && this.shown_.rail); // 配色と、道・鉄道の入り切りは、線で描く時だけ効く
 			const picked = tiles.pick(eye, z, clearance, now);
 			tiles.pump();
 			this.picked = photo < 1 || spread > 0 ? picked : NONE;
