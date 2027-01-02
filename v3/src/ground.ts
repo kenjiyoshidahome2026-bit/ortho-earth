@@ -244,7 +244,7 @@ export const tileZoom = (order: number, dpr: number): number => Math.log2(meters
 /** 衛星の絵を見せる zoom に出る段か（傾けた時の手前の分も見込む） */
 export const hasPhoto = (order: number, dpr: number): boolean => tileZoom(order - 1, dpr) < SATELLITE.fade[1] + 0.35;
 
-/** 道を絵に描き込むタイル（目安の zoom が z）で、線のまま残す物：深いトンネル（傾けると山の中で消える）と、建物の足形より上を通る鉄道と高速道路（絵は足形に隠れる） */
+/** 道を絵に描き込むタイル（目安の zoom が z）で、線のまま残す物：深いトンネル（傾けると山の中で消える）と、建物の足形に重なる鉄道と幹線道路（絵は足形に隠れる。細い道は重ならない） */
 export const keepsLine =
 	(z: number, depth: (w: Window, f: Feature) => number) =>
 	(f: Feature, w: Window): boolean =>
