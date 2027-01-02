@@ -250,7 +250,7 @@ fn paint(layers: &Layers, id: Id, dpr: f64, bake: bool, level: u32) -> Vec<u8> {
 const BOLD: f64 = 1.15;
 /// 細い道（歩道・路地・生活道路）は、線で描く時よりこれだけ寄ってから現れる＝傾けた時に遠くを埋めない
 const LATE: f64 = 0.6;
-/// 細い道を絵に描き込む。縁を全部敷いてから、種類の低い順に中を塗る（描く順は gpu.rs の道と同じ）
+/// 道を絵に描き込む。見せるのは注視点の近くだけ（粗いタイルの絵は引き伸ばされ、道が太って見える）＝遠くの細い道は溶かし、広い道は線に替える。縁を全部敷いてから、種類の低い順に中を塗る（描く順は gpu.rs の道と同じ）
 fn paint_roads(map: &mut Pixmap, soft: &mut Pixmap, layers: &Layers, id: Id, z: f64, tex: usize, dpr: f64, pen: Transform) {
     let Some(back) = pen.invert() else { return };
     let roads = &style().roads;
@@ -259,7 +259,7 @@ fn paint_roads(map: &mut Pixmap, soft: &mut Pixmap, layers: &Layers, id: Id, z: 
     for l in ["roads", "lines"].iter().filter_map(|n| layers.get(*n)) {
         let w = Window::new(id, l.order, tex as f64, 0.0);
         for f in l.data.iter().filter(|f| f.shape == Shape::Line && w.sees(f)) {
-            let Some(k) = roads.iter().position(|r| r.takes(f)).filter(|&k| roads[k].inked()) else { continue };
+            let Some(k) = roads.iter().position(|r| r.takes(f)) else { continue };
             if z < f.minzoom - 1.2 {
                 continue;
             }

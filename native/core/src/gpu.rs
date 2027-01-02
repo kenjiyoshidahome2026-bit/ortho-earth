@@ -28,6 +28,8 @@ pub struct Item<'a> {
     pub rank: u32,
     /// 画面に出る zoom の幅（道の種類を選ぶ）
     pub zooms: (f64, f64),
+    /// 道の線が要るか（近いタイルは、地面の絵に描き込んだ道だけで足りる）
+    pub lined: bool,
 }
 struct Targets {
     size: (u32, u32),
@@ -367,7 +369,7 @@ impl Gpu {
         let corner = [attr(0, 0, Float32x3), attr(1, 12, Unorm16x2), attr(3, 16, Float32)];
         let place = [attr(2, 0, Float32x4)];
         let segment = [attr(0, 0, Float32x3), attr(1, 12, Float32x3), attr(2, 24, Float32x4)];
-        let shift = [attr(3, 0, Float32x4), attr(4, 16, Float32x3)];
+        let shift = [attr(3, 0, Float32x4), attr(4, 16, Float32x4)];
         let buffer = |array_stride, step_mode, attributes| Some(VertexBufferLayout { array_stride, step_mode, attributes });
         let pipe = |code: &str, layouts: &[Option<&BindGroupLayout>], buffers: &[Option<VertexBufferLayout>], solid: bool, line: Option<PrimitiveTopology>| {
             let code = if tune.lean { lean(code) } else { code.to_string() };
@@ -546,6 +548,10 @@ impl Gpu {
     pub fn road_zoom(&self, at: f64, aim: f64) -> f64 {
         at - self.thin * (aim - 1.3f64.log2() - at).max(0.0)
     }
+    /// 道を地面の絵に描き込んでいるか
+    pub fn baked(&self) -> bool {
+        self.roads == Roads::Baked
+    }
     /// 絵にした字を版に載せる。載らなければ None
     pub fn stamp(&mut self, i: &Inked) -> Option<Cell> {
         if i.w == 0 || i.h == 0 || i.data.len() != (i.w * i.h * 2) as usize {
@@ -594,11 +600,12 @@ impl Gpu {
             .collect();
         self.queue.write_buffer(&self.lots, 0, bytemuck::cast_slice(&off));
         self.queue.write_buffer(&self.frame, 0, bytemuck::cast_slice(&uniforms(eye, clearance, green, self.thin)));
+        let alone = (self.roads != Roads::Baked) as u8 as f32;
         let off: Vec<[f32; 8]> = items
             .iter()
             .map(|t| {
                 let (p, u) = (sub(t.center, eye.pos).map(|v| v as f32), unit(t.center).map(|v| v as f32));
-                [p[0], p[1], p[2], 1.0, u[0], u[1], u[2], 1.0]
+                [p[0], p[1], p[2], 1.0, u[0], u[1], u[2], alone]
             })
             .collect();
         if off.len() as u64 * 32 > self.offsets.size() {
@@ -685,7 +692,7 @@ impl Gpu {
                     let from = if edge == 1 { road.casing } else { Some(road.from - road.soft) };
                     let Some(from) = from else { continue };
                     let mut ready = false;
-                    for (i, t) in (0u64..).zip(items) {
+                    for (i, t) in (0u64..).zip(items).filter(|(_, t)| t.lined) {
                         let Some((b, group)) = &t.mesh.lines else { continue };
                         let [first, count] = t.mesh.ranges[k as usize];
                         if count == 0 || t.zooms.1 <= from || t.zooms.0 >= road.to + 1.0 {

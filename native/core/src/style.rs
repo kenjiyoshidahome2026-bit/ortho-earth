@@ -30,8 +30,8 @@ pub struct Road {
     pub edge: Option<(Rgb, Stops)>,
 }
 impl Road {
-    /// 地面の絵に描き込む種類か。数の多い細い道だけ＝広い道を描き込むと、粗いタイルに替わる所で急に太くなる
-    pub fn inked(&self) -> bool {
+    /// 細い道か。数が多いので、いつも地面の絵だけに描く
+    pub fn narrow(&self) -> bool {
         self.kinds.iter().any(|k| k == "minor_road" || k == "path")
     }
     /// この種類の線か
