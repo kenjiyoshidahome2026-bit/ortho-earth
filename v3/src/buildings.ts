@@ -2,6 +2,8 @@
 import earcut from "earcut";
 import type { Data, Heights } from "./data.ts";
 import { tileCenter } from "./ground.ts";
+import { neighbours, roofOf } from "./guess.ts";
+import type { Known } from "./guess.ts";
 import { ecef, sub, tilePoint, tileSide, unit } from "./math.ts";
 import type { LonLat } from "./math.ts";
 import { BUILDINGS, FAR, TALL, TALL_ONLY } from "./style.ts";
@@ -33,11 +35,18 @@ export interface Span {
 /** 地面の格子と建物の足元のずれを隠すため、壁を足元と地面の低い方からさらに下へ延ばす（m） */
 const SINK = 4;
 
-/** 高さの記録が無い建物の高さ（m）。足形が小さければ物置や車庫とみなして低くする（v2 の ortho-core の bldheight.ts と同じ決まり）。side＝タイルの 1 辺（m） */
-export function assumed(parts: ArrayLike<number>[], side: number): number {
+/** 足形の広さ（m²）。side＝タイルの 1 辺（m） */
+function areaOf(parts: ArrayLike<number>[], side: number): number {
 	let twice = 0; // 穴は外側と逆回りなので、足せば引かれる
 	for (const r of parts) for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) twice += r[j] * r[i + 1] - r[i] * r[j + 1];
-	return (Math.abs(twice) / 2) * side * side < BUILDINGS.small ? BUILDINGS.smallHeight : BUILDINGS.defaultHeight;
+	return (Math.abs(twice) / 2) * side * side;
+}
+/** 高さの記録が無い建物の高さ（m）。足形が小さければ物置や車庫とみなして低くする（v2 の ortho-core の bldheight.ts と同じ決まり）。ほかは周りの建物に合わせ（around）、手本が無ければ 10 m。10 m より高くはしない＝高い棟だけに高さの記録が在る街で、低い家まで高くなるのを防ぐ */
+export function assumed(parts: ArrayLike<number>[], side: number, around?: (area: number) => number): number {
+	const area = areaOf(parts, side);
+	return area < BUILDINGS.small
+		? BUILDINGS.smallHeight
+		: Math.min(BUILDINGS.defaultHeight, Math.max(BUILDINGS.smallHeight, around?.(area) || BUILDINGS.defaultHeight));
 }
 
 /** spans を渡すと、棟ごとの場所をそこへ書く（建物を選ぶ時だけ） */
@@ -72,9 +81,33 @@ export async function buildBuildings(data: Data, order: number, npix: number, sp
 		later = (x: number, y: number, size: number, build: () => void): void => {
 			cells[side(x) | (side(y) << 1)].push({ size, build });
 		};
+	const middle = (f: { box: ArrayLike<number> }): [number, number] => [
+		((f.box[0] + f.box[2]) / 2) * wide,
+		((f.box[1] + f.box[3]) / 2) * wide,
+	];
+	/** 高さの分かる建物（高さの無い 50 m² 以上の足形が在るタイルでだけ集める） */
+	const known = (): Known[] => {
+		const out: Known[] = [];
+		for (const [name, layer] of tile)
+			if (name === "buildings") {
+				for (const f of layer.features)
+					if (f.type === 2 && +f.props.height > 0 && !(+f.props.min_height > 0)) {
+						const [x, y] = middle(f);
+						out.push({ x, y, area: areaOf(f.parts, wide), high: +f.props.height });
+					}
+			} else for (const m of layer.meshes) out.push({ x: m.xy[0] * wide, y: m.xy[1] * wide, ...roofOf(m.xy, m.z, m.tris, wide) });
+		return out;
+	};
+	let guess: ReturnType<typeof neighbours> | undefined;
 	for (const f of tile.get("buildings")?.features ?? [])
 		if (f.type === 2) {
-			const high = +f.props.height || assumed(f.parts, wide);
+			const high =
+				+f.props.height ||
+				assumed(
+					f.parts,
+					wide,
+					make & TALL || +f.props.min_height > 0 ? undefined : (area) => (guess ??= neighbours(known()))(...middle(f), area),
+				);
 			if (make & TALL && (+f.props.tall || high) <= TALL_ONLY) continue;
 			later(
 				(f.box[0] + f.box[2]) / 2,

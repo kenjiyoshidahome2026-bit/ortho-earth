@@ -61,3 +61,42 @@ test("高い棟だけを作る時は、高さの無い棟を外す", async () =>
 		[200],
 	);
 });
+const house = (x, high) => {
+	const a = x / SIDE,
+		b = (x + 10) / SIDE,
+		d = 10 / SIDE; // 床と、平らな屋根
+	return {
+		ground: 5,
+		xy: Float32Array.from([a, 0, b, 0, b, d, a, d, a, 0, b, 0, b, d, a, d]),
+		z: Float32Array.from([0, 0, 0, 0, high, high, high, high]),
+		tris: Uint32Array.from([0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7]),
+		props: () => ({ name: "m" }),
+	};
+};
+const around = async (features, meshes) => {
+	const spans = [],
+		data = {
+			farBuildings: async () => null,
+			buildings: async () =>
+				new Map([
+					["buildings", { features, meshes: [] }],
+					["buildings3d", { features: [], meshes }],
+				]),
+			heights: async () => ({ at: () => 5 }),
+		},
+		b = await buildBuildings(data, ORDER, 1234, spans),
+		v = new DataView(b.vertices.buffer),
+		s = spans.find((q) => q.props().name === "x");
+	let top = -Infinity;
+	for (let i = s.first; i < s.first + s.count; i++) top = Math.max(top, v.getFloat32(b.indices[i] * 20 + 12, true));
+	return Math.round(top * 10) / 10;
+};
+test("50 m² 以上で高さの無い棟は、100 m 以内の似た広さの建物に合わせる", async () => {
+	const x = box(300, [ring(300, 0, 10, 10)], { name: "x" });
+	assert.equal(await around([x], [house(270, 5), house(330, 6), house(350, 7)]), 6); // 立体の屋根の中央の値
+	assert.equal(await around([x, box(280, [ring(280, 0, 10, 10)], { height: 4 })], []), 4); // 高さの在る足形も手本
+	assert.equal(await around([x], [house(270, 90), house(330, 90)]), BUILDINGS.defaultHeight); // 塔に囲まれても、いまより高くしない
+	assert.equal(await around([x], [house(600, 5)]), BUILDINGS.defaultHeight); // 遠い棟は見ない
+	assert.equal(await around([x, box(280, [ring(280, 0, 5, 5)], { height: 2.5 })], []), BUILDINGS.defaultHeight); // 物置は手本にしない
+	assert.equal(await around([x, box(280, [ring(280, 0, 40, 40)], { height: 30 })], [house(330, 6)]), 6); // 広さの近い棟が先
+});
