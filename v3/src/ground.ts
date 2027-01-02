@@ -19,7 +19,7 @@ export const GROUND_STRIDE = 20;
 
 export interface Ground {
 	vertices: ArrayBuffer;
-	/** 大きい方から。2 つ目からは、縮めた写しの代わり */ picture: ImageBitmap[];
+	/** 道を描き込まない時は 1 枚。描き込む時は、道の有る絵・その半分の絵・道の無い小さな絵（LITE.pave.bare の段） */ picture: ImageBitmap[];
 	/** 衛星の絵（引いた段だけ・海だけのタイルには無い） */ photo?: ImageBitmap;
 	/** 重ねるデータの絵（透明の上・何も無いタイルには無い） */ over?: ImageBitmap;
 	/** 読めなかった衛星の絵か、重ねるデータが在る＝後で作り直す */ lost?: boolean;
@@ -96,10 +96,7 @@ export async function buildGround(
 		words: over?.words?.((u, v) => dem.at(u, v)),
 		vertices,
 		lines: buildLines(roads, order, npix, dpr, vertices, line),
-		// 縮めた絵も初めの段は描き直す＝道がその段の zoom の太さになり、隣の粗いタイルとそろう（縮めるだけだと、段の境で太さが倍に変わる）。その次の段は道の無い絵＝遠くの道は、この色へ溶ける
-		picture: Array.from({ length: paved ? LITE.pave.levels + 1 : 1 }, (_, l) =>
-			paint(layers, order, npix, dpr, data.plain, paved && l < LITE.pave.levels ? roads : [], line, l),
-		),
+		picture: paint(layers, order, npix, dpr, data.plain, paved ? roads : [], line),
 		photo: photo?.image?.transferToImageBitmap(),
 		over: over?.image ?? undefined,
 		lost: photo?.lost || over?.lost,
@@ -275,13 +272,12 @@ function paint(
 	plain = WATER,
 	roads: (Found<Layer> | undefined)[],
 	skip?: (f: Feature, w: Window) => boolean,
-	/** 縮めた段（1 つごとに半分） */ level = 0,
-): ImageBitmap {
-	const size = TEX >> level,
+): ImageBitmap[] {
+	const size = TEX,
 		cv = new OffscreenCanvas(size, size),
 		g = cv.getContext("2d", { alpha: !!roads.length })!;
 	const side = tileSide(order),
-		z = tileZoom(order, dpr) - level;
+		z = tileZoom(order, dpr);
 	const each = (name: string, type: number, fn: (f: Feature, w: Window) => void) => {
 		const l = layers.get(name);
 		if (!l) return;
@@ -309,7 +305,7 @@ function paint(
 	g.clip("evenodd");
 	each("landuse", 2, (f, w) => {
 		trace(g, f, w);
-		g.globalAlpha = f.props.kind === "forest" ? 1 : GREENS.small[Math.min(2, Math.max(0, order - level - GREENS.smallOrder))];
+		g.globalAlpha = f.props.kind === "forest" ? 1 : GREENS.small[Math.min(2, Math.max(0, order - GREENS.smallOrder))];
 		g.fillStyle = GREEN[f.props.kind] ?? GREEN.grass;
 		g.fill("evenodd");
 	});
@@ -319,7 +315,7 @@ function paint(
 	const [a, b, c, d] = jacobian(order, npix).map((v) => v / side),
 		det = a * d - b * c;
 	/** 太さを地面の上で同じにして引く：形は絵の座標でなぞり、ペン先だけ升の歪みの逆に変える */
-	const stroke = (color: string, width: number) => {
+	const stroke = (g: Ctx, color: string, width: number) => {
 		g.save();
 		g.setTransform(d / det, -b / det, -c / det, a / det, 0, 0);
 		g.strokeStyle = color;
@@ -332,7 +328,7 @@ function paint(
 		const r = RIVERS[f.props.kind];
 		if (r && z >= r.from - 0.5) {
 			trace(g, f, w);
-			stroke(RIVER, at(r.width, z));
+			stroke(g, RIVER, at(r.width, z));
 		}
 	});
 	each("water", 2, (f, w) => {
@@ -349,7 +345,11 @@ function paint(
 			g.fill("evenodd");
 		});
 
-	// 道（線で描く物の他＝keepsLine）：地中の点線を一番下に、縁を全部敷いてから、種類の低い順に中を塗る。種類ごとに 1 つの形にまとめる＝交わる所を 2 度塗らない
+	if (!roads.length) return [cv.transferToImageBitmap()];
+
+	// 遠くの道は、この絵の色へ溶ける（shaders.ts の GROUND）
+	const bare = reduced(cv, LITE.pave.bare),
+		half = reduced(cv, 1);
 	const over: [Feature, Window][][] = ROADS.map(() => []),
 		holes: typeof over = ROADS.map(() => []), // 地面の上の短いトンネル
 		under: typeof over = ROADS.map(() => []);
@@ -362,43 +362,64 @@ function paint(
 			(f.props.is_tunnel ? (portals(f.props.tun) ? under : holes) : over)[kindOf(f)]?.push([f, w]);
 		}
 	}
-	const draw = (fs: [Feature, Window][], k: number, edge: boolean, dashed: boolean) => {
-		const r = ROADS[k];
-		if (!fs.length || (edge && !r.casing) || (dashed && z < TUNNEL.from)) return;
-		const q = r.from >= 14 ? z - LITE.pave.late : z;
-		let width = at(r.width, q) * smoothstep(r.from - (r.soft ?? 1), r.from, q) * (1 - smoothstep(r.to ?? 99, (r.to ?? 99) + 1, q));
-		if (edge) width = (width + at(r.casing!.add, q)) * smoothstep(r.casing!.from, r.casing!.from + 0.5, q);
-		if (width < 0.05) return;
-		g.beginPath();
-		for (const [f, w] of fs)
-			for (const p of f.parts)
-				for (let i = 0; i < p.length; i += 2) {
-					const x = p[i] * w.s + w.x,
-						y = p[i + 1] * w.s + w.y;
-					if (i) g.lineTo(x, y);
-					else g.moveTo(x, y);
-				}
-		width *= LITE.pave.bold;
-		g.save();
-		if (dashed) {
-			g.lineCap = "butt";
-			g.setLineDash([TUNNEL.on * width * dpr, TUNNEL.off * width * dpr]);
-			g.globalAlpha = TUNNEL.strength;
-		}
-		stroke(edge ? r.casing!.color : r.color, width);
-		// 道の印：少しだけ透かす（色は変わらない）。遠くで溶かし、夜は街灯で照らす。縁は弱い印＝溶かすだけで、照らさない
-		g.globalCompositeOperation = "destination-out";
-		stroke(edge ? "rgba(0,0,0,.08)" : "rgba(0,0,0,.25)", width);
-		g.restore();
+	/** 道（線で描く物の他＝keepsLine）を、別の絵に描いてから to に重ねる。半分の絵でも描き直す＝道がその段の zoom の太さになり、隣の粗いタイルとそろう */
+	const pave = (to: OffscreenCanvas, level: number): void => {
+		const cv = new OffscreenCanvas(to.width, to.height),
+			g = cv.getContext("2d")!,
+			k = 1 / 2 ** level;
+		g.lineCap = g.lineJoin = "round";
+		const draw = (fs: [Feature, Window][], kind: number, edge: boolean, dashed: boolean) => {
+			const r = ROADS[kind];
+			if (!fs.length || (edge && !r.casing) || (dashed && z - level < TUNNEL.from)) return;
+			const q = z - level - (r.from >= 14 ? LITE.pave.late : 0);
+			let width = at(r.width, q) * smoothstep(r.from - (r.soft ?? 1), r.from, q) * (1 - smoothstep(r.to ?? 99, (r.to ?? 99) + 1, q));
+			if (edge) width = (width + at(r.casing!.add, q)) * smoothstep(r.casing!.from, r.casing!.from + 0.5, q);
+			if (width < 0.05) return;
+			g.beginPath();
+			for (const [f, w] of fs)
+				for (const p of f.parts)
+					for (let i = 0; i < p.length; i += 2) {
+						const x = (p[i] * w.s + w.x) * k,
+							y = (p[i + 1] * w.s + w.y) * k;
+						if (i) g.lineTo(x, y);
+						else g.moveTo(x, y);
+					}
+			width *= LITE.pave.bold;
+			g.save();
+			if (dashed) {
+				g.lineCap = "butt";
+				g.setLineDash([TUNNEL.on * width * dpr, TUNNEL.off * width * dpr]);
+				g.globalAlpha = TUNNEL.strength;
+			}
+			stroke(g, edge ? r.casing!.color : r.color, width);
+			g.restore();
+		};
+		// 地中の点線を一番下に、縁を全部敷いてから、種類の低い順に中を塗る。種類ごとに 1 つの形にまとめる＝交わる所を 2 度塗らない
+		under.forEach((fs, k) => draw(fs, k, false, true));
+		over.forEach((fs, k) => draw(fs, k, true, false));
+		over.forEach((fs, k) => {
+			draw(fs, k, false, false);
+			draw(holes[k], k, false, true);
+		});
+		const t = to.getContext("2d")!;
+		t.drawImage(cv, 0, 0);
+		// 道の印：少しだけ透かす（色は変わらない）。遠くで溶かし、夜は街灯で照らす
+		t.globalCompositeOperation = "destination-out";
+		t.globalAlpha = 0.25;
+		t.drawImage(cv, 0, 0);
 	};
-	under.forEach((fs, k) => draw(fs, k, false, true));
-	over.forEach((fs, k) => draw(fs, k, true, false));
-	over.forEach((fs, k) => {
-		draw(fs, k, false, false);
-		draw(holes[k], k, false, true);
-	});
-
-	return cv.transferToImageBitmap();
+	pave(cv, 0);
+	pave(half, 1);
+	return [cv, half, bare].map((c) => c.transferToImageBitmap());
+}
+/** 2 の level 乗分の 1 に縮めた写し */
+function reduced(from: OffscreenCanvas, level: number): OffscreenCanvas {
+	const n = from.width >> level,
+		cv = new OffscreenCanvas(n, n),
+		g = cv.getContext("2d")!;
+	g.imageSmoothingQuality = "high";
+	g.drawImage(from, 0, 0, n, n);
+	return cv;
 }
 
 /** 標高の傾き（東・北へ 1 m ごとの上がり）の絵：half float の組・縁の外に 1 画素ずつ余分に持つ＝引き伸ばしても隣のタイルとつながる。
