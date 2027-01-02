@@ -210,7 +210,7 @@ export class Tiles {
 	/** 建物・木・鉄塔を立てる */ standing = true;
 	powerOrder = -1;
 	/** 低スペックモード：注視点より遠い地面ほど、粗い段で描く */ lite = false;
-	/** 道を地面の絵に描き込む */ private pave = false;
+	/** 道を地面の絵に描き込む（setPave で替える） */ pave = false;
 	private o: TilesOptions;
 	private frame = 0;
 	private wants: Want[] = [];

@@ -285,6 +285,7 @@ export class Streets {
 		shown?: Shown,
 		theme?: Theme | null,
 		/** 切り取られた所か */ gone?: (p: V3) => boolean,
+		/** 注視点までのこの倍より遠い所には出さない（低スペックモード：遠くの道は溶けて消える） */ reach = Infinity,
 	): boolean {
 		const f = ++this.frame,
 			now = performance.now(),
@@ -293,7 +294,7 @@ export class Streets {
 		if (veil <= 0.01 || !tiles.length) return false;
 		const tx = eye.w / 2 / eye.focal,
 			ty = eye.h / 2 / eye.focal,
-			far = eye.dist * (6 - 4.5 * smoothstep(30, 60, pitch)),
+			far = eye.dist * Math.min(reach, 6 - 4.5 * smoothstep(30, 60, pitch)),
 			list: { it: Item; k: number; at: V3; spot: Spot | undefined; rank: number }[] = [];
 		const sunk = boreFade(-dot(eye.fwd, unit(eye.pos))) < 0.5; // 地中のトンネルの線が薄くなったら、名前も消す
 		for (const t of tiles)
