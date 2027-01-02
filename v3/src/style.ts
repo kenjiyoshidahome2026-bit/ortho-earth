@@ -334,7 +334,7 @@ export const LITE = {
 	spare: 1.7,
 	flat: [10, 0.05],
 	far: 0.7,
-	pave: { from: 8.2, bold: 1.15, late: 0.6, deep: 60, above: ["rail", "highway"] as readonly string[] },
+	pave: { from: 8.2, bold: 1.15, late: 0.6, deep: 60, above: ["rail", "major_road", "highway", "aerialway"] as readonly string[] },
 };
 
 /** 開いたファイルの、地面に立てた面：出し始める zoom・建物の束が無い時のタイルの段。広い面と模型は、いつも出す */
