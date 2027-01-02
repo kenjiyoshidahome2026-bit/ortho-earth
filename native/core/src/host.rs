@@ -1,7 +1,7 @@
 //! 端末の画面に出す所：GPU を開き、画面の面を持ち、コマを出す。Android（android/rust）と iPhone（ios/rust）の橋で共通。
 //! 描くのも呼ぶのも、いつも同じ 1 本の糸。
 use crate::labels::Ink;
-use crate::{Globe, Options, camera::View, here::{Fix, Follow}, save::{self, Saver}, data::{Kept, Sources}, gpu, math};
+use crate::{Globe, Options, camera::View, here::{Fix, Follow}, pick::Tap, save::{self, Saver}, data::{Kept, Sources}, gpu, math};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -34,7 +34,17 @@ pub struct Host<W> {
     show: f64,
     /// 範囲の保存。置く所が無ければ None
     saver: Option<Saver>,
+    /// 前に知らせた眺め
+    told: Option<View>,
+    /// 押した所の答え。次に押すまで持つ
+    tap: Option<Tap>,
+    /// 飛んでいた
+    flew: bool,
 }
+/// news が返す印
+pub const MOVED: i32 = 1;
+pub const TAPPED: i32 = 2;
+pub const LANDED: i32 = 4;
 /// 並びの順に片付ける＝窓は、その上の面より後まで残す
 struct Screen<W> {
     surface: Surface<'static>,
@@ -67,7 +77,7 @@ impl<W: Window> Host<W> {
         let globe = Globe::new(gpu::Gpu::new(device, queue, format, tune), &sources, view, o, names, Arc::new(move || d.store(true, Ordering::Release)))?;
         globe.problems.iter().for_each(|p| log::warn!("{p}"));
         let saver = globe.keep.clone().and_then(|k| Saver::new(sources, lang, k));
-        let mut host = Host { globe, screen: None, instance, adapter, dpr, dirty, cpu: 0.0, wait: 0.0, show: 0.0, saver };
+        let mut host = Host { globe, screen: None, instance, adapter, dpr, dirty, cpu: 0.0, wait: 0.0, show: 0.0, saver, told: None, flew: false, tap: None };
         host.attach(surface, window, format)?;
         Ok(host)
     }
@@ -147,6 +157,67 @@ impl<W: Window> Host<W> {
     pub fn look(&mut self, v: View) {
         self.globe.look(v);
         self.dirty.store(true, Ordering::Release);
+    }
+    /// 飛んで行く
+    pub fn fly(&mut self, v: View) {
+        self.globe.fly(v);
+        self.flew = true;
+        self.dirty.store(true, Ordering::Release);
+    }
+    pub fn view(&self) -> View {
+        self.globe.camera.view
+    }
+    /// 画面の点（画素）を押した
+    pub fn tap(&mut self, x: f64, y: f64) {
+        self.globe.tap(x / self.dpr, y / self.dpr);
+    }
+    /// 選んだ棟の印を消す
+    pub fn untap(&mut self) {
+        self.globe.chosen.building = None;
+        self.dirty.store(true, Ordering::Release);
+    }
+    /// 前に聞いてから起きた事（MOVED・TAPPED・LANDED の和）。毎コマ聞ける軽さ
+    pub fn news(&mut self) -> i32 {
+        let mut n = 0;
+        if self.told != Some(self.view()) {
+            self.told = Some(self.view());
+            n |= MOVED;
+        }
+        if let Some(t) = self.globe.chosen.take() {
+            self.tap = Some(t);
+            self.dirty.store(true, Ordering::Release);
+            n |= TAPPED;
+        }
+        if self.flew && !self.globe.flying() {
+            self.flew = false;
+            n |= LANDED;
+        }
+        n
+    }
+    /// 押した所の答え（JSON）。空を押したら lon が無い・建物が無ければ building が無い
+    pub fn tapped(&self) -> String {
+        let Some(t) = &self.tap else { return "{}".into() };
+        let mut o = serde_json::Map::new();
+        if let Some((lon, lat, h)) = t.place {
+            o.extend([("lon", lon), ("lat", lat), ("height", h)].map(|(k, v)| (k.to_string(), v.into())));
+        }
+        if let Some(b) = &t.building {
+            let props: serde_json::Map<_, _> = b.props.iter().map(|(k, v)| (k.clone(), v.clone().into())).collect();
+            o.insert("building".into(), serde_json::json!({"height": b.height, "props": props}));
+        }
+        serde_json::Value::Object(o).to_string()
+    }
+    /// 地点 → 画面（画素）。h が数でなければ、地面の高さ。見えない所は None
+    pub fn project(&self, lon: f64, lat: f64, h: f64) -> Option<(f64, f64)> {
+        self.globe.project(lon, lat, Some(h).filter(|h| h.is_finite())).map(|(x, y)| (x * self.dpr, y * self.dpr))
+    }
+    /// 画面の点（画素）の下の地面：経度・緯度・高さ
+    pub fn unproject(&self, x: f64, y: f64) -> Option<(f64, f64, f64)> {
+        self.globe.ground_at(x / self.dpr, y / self.dpr)
+    }
+    /// 出典（改行で区切る）
+    pub fn attribution(&self) -> String {
+        self.globe.attribution.join("\n")
     }
     /// 現在地が届いた。None＝分からなくなった
     pub fn here(&mut self, fix: Option<Fix>) {

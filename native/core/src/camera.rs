@@ -35,6 +35,10 @@ pub struct Eye {
     pub alt: f64,
 }
 impl Eye {
+    /// 画面の点（目盛り px）を通る、目からの向き
+    pub fn ray(&self, x: f64, y: f64) -> V3 {
+        unit(along(along(self.fwd, self.right, (x - self.w / 2.0) / self.focal), self.up, (self.h / 2.0 - y) / self.focal))
+    }
     /// 画面の点（目盛り px）と、目からの奥行き。目より後ろなら None
     pub fn screen(&self, p: V3) -> Option<(f64, f64, f64)> {
         let v = sub(p, self.pos);
@@ -105,8 +109,7 @@ impl Camera {
     /// 画面の点の下の地面
     pub fn hit(&self, x: f64, y: f64) -> Option<V3> {
         let eye = self.eye();
-        let d = along(along(eye.fwd, eye.right, (x - eye.w / 2.0) / eye.focal), eye.up, (eye.h / 2.0 - y) / eye.focal);
-        let d = unit(d);
+        let d = eye.ray(x, y);
         ray_ellipsoid(eye.pos, d, self.height).map(|t| along(eye.pos, d, t))
     }
     /// 地面の点 from が to の所へ来るように地球を回す。極の近くでは、方位も一緒に回す
@@ -169,6 +172,65 @@ impl Camera {
         self.set(View { pitch: v.pitch + degrees, ..v });
     }
 }
+/// 飛ぶ道：van Wijk & Nuij 2003（引いて・動いて・寄る。v3/src/camera.ts の flight と同じ）
+pub struct Flight {
+    from: View,
+    to: View,
+    /// 両端の上向きと、その間の角
+    ends: [V3; 2],
+    ang: f64,
+    px: f64,
+    w0: f64,
+    w1: f64,
+    r0: f64,
+    len: f64,
+    still: bool,
+    /// かける時間
+    pub secs: f64,
+}
+const RHO: f64 = 1.42;
+impl Flight {
+    /// px＝画面の高さ（目盛り）
+    pub fn new(from: View, to: View, px: f64) -> Flight {
+        let to = fix(to);
+        let ends = [frame_at(from.lon, from.lat).u, frame_at(to.lon, to.lat).u];
+        let ang = dot(ends[0], ends[1]).clamp(-1.0, 1.0).acos();
+        let (w0, w1, u1) = (px * meters_per_pixel(from.zoom), px * meters_per_pixel(to.zoom), ang * A);
+        let r = |w: f64, sign: f64| {
+            let q = (w1 * w1 - w0 * w0 + sign * RHO.powi(4) * u1 * u1) / (2.0 * w * RHO * RHO * u1);
+            ((q * q + 1.0).sqrt() - q).ln()
+        };
+        let still = u1 < 1e-3 * w0.min(w1);
+        let r0 = if still { 0.0 } else { r(w0, 1.0) };
+        let len = if still { (w1 / w0).ln().abs() / RHO } else { (r(w1, -1.0) - r0) / RHO };
+        let turn = wrap_lon(to.bearing - from.bearing).abs() + (to.pitch - from.pitch).abs();
+        // 向きと傾きだけ変える時も、目で追える速さで回る
+        let secs = (len * 0.9).max((turn * 0.006).min(0.9)).clamp(0.3, 6.0);
+        Flight { from, to, ends, ang, px, w0, w1, r0, len, still, secs }
+    }
+    /// t＝0〜1
+    pub fn at(&self, t: f64) -> View {
+        if t >= 1.0 {
+            return self.to;
+        }
+        let (a, b) = (self.from, self.to);
+        let s = self.len * t;
+        let (w, u) = if self.still {
+            (self.w0 * (self.w1 / self.w0).powf(t), t)
+        } else {
+            let (c, r) = (self.r0.cosh(), RHO * s + self.r0);
+            (self.w0 * c / r.cosh(), self.w0 / (RHO * RHO) * (c * r.tanh() - self.r0.sinh()) / (self.ang * A))
+        };
+        let k = self.ang.sin();
+        let (lon, lat) = if k < 1e-9 {
+            (a.lon + wrap_lon(b.lon - a.lon) * u, a.lat + (b.lat - a.lat) * u)
+        } else {
+            let m = along(mul(self.ends[0], ((1.0 - u) * self.ang).sin() / k), self.ends[1], (u * self.ang).sin() / k);
+            (m[1].atan2(m[0]).to_degrees(), m[2].clamp(-1.0, 1.0).asin().to_degrees())
+        };
+        View { lon, lat, zoom: (self.px * meters_per_pixel(0.0) / w).log2(), pitch: a.pitch + (b.pitch - a.pitch) * t, bearing: a.bearing + wrap_lon(b.bearing - a.bearing) * t }
+    }
+}
 fn fix(v: View) -> View {
     View {
         lon: wrap_lon(v.lon),
@@ -196,6 +258,20 @@ mod tests {
             let b = c.hit(340.0, 760.0).unwrap();
             assert!(len(sub(a, b)) < 12.0 * meters_per_pixel(z), "zoom {z}: {} m", len(sub(a, b)));
         }
+    }
+    #[test]
+    fn a_flight_starts_and_lands_where_it_should() {
+        let v = |lon, lat, zoom, bearing| View { lon, lat, zoom, pitch: 40.0, bearing };
+        for (a, b) in [(v(139.767, 35.681, 15.0, 170.0), v(-122.4, 37.8, 12.0, -170.0)), (v(139.767, 35.681, 15.0, 0.0), v(139.767, 35.681, 9.0, 90.0)), (v(179.9, 0.0, 8.0, 0.0), v(-179.9, 0.0, 8.0, 0.0))] {
+            let f = Flight::new(a, b, 800.0);
+            let (s, e) = (f.at(0.0), f.at(0.99999));
+            assert!((s.zoom - a.zoom).abs() < 1e-6 && wrap_lon(s.lon - a.lon).abs() < 1e-6, "{s:?}");
+            assert!((e.zoom - b.zoom).abs() < 1e-3 && wrap_lon(e.lon - b.lon).abs() < 0.1 && (e.lat - b.lat).abs() < 0.1, "{e:?}");
+            assert!((0.3..=6.0).contains(&f.secs));
+        }
+        // 遠くへは、いったん引く
+        let f = Flight::new(v(139.767, 35.681, 15.0, 0.0), v(-122.4, 37.8, 12.0, 0.0), 800.0);
+        assert!(f.at(0.5).zoom < 5.0);
     }
     #[test]
     fn settling_does_not_move_the_eye() {

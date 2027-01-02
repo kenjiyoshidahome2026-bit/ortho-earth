@@ -168,6 +168,48 @@ extern "C" fn ortho_hot(at: *mut App, hot: bool) {
         Ok(())
     })
 }
+#[unsafe(no_mangle)]
+extern "C" fn ortho_fly(at: *mut App, view: Spot) {
+    guard((), || Ok(app(at)?.fly(view.into())))
+}
+#[unsafe(no_mangle)]
+extern "C" fn ortho_tap(at: *mut App, x: f64, y: f64) {
+    guard((), || Ok(app(at)?.tap(x, y)))
+}
+#[unsafe(no_mangle)]
+extern "C" fn ortho_untap(at: *mut App) {
+    guard((), || Ok(app(at)?.untap()))
+}
+/// 起きた事の印（host.rs の MOVED など）
+#[unsafe(no_mangle)]
+extern "C" fn ortho_news(at: *mut App) -> i32 {
+    guard(0, || Ok(app(at)?.news()))
+}
+#[unsafe(no_mangle)]
+extern "C" fn ortho_tapped(at: *mut App, to: *mut c_char, room: usize) -> usize {
+    guard(0, || Ok(copy(&app(at)?.tapped(), to, room)))
+}
+#[unsafe(no_mangle)]
+extern "C" fn ortho_credits(at: *mut App, to: *mut c_char, room: usize) -> usize {
+    guard(0, || Ok(copy(&app(at)?.attribution(), to, room)))
+}
+/// 数を to（5 つ分）へ書く。what＝0 眺め・1 地点 → 画面（a・b・c＝経度・緯度・高さ）・2 画面 → 地面（a・b＝画素）。無ければ false
+#[unsafe(no_mangle)]
+extern "C" fn ortho_ask(at: *mut App, what: i32, a: f64, b: f64, c: f64, to: *mut f64) -> bool {
+    guard(false, || {
+        let app = app(at)?;
+        let v = app.view();
+        let got = match what {
+            0 => Some(vec![v.lon, v.lat, v.zoom, v.pitch, v.bearing]),
+            1 => app.project(a, b, c).map(|p| vec![p.0, p.1]),
+            _ => app.unproject(a, b).map(|p| vec![p.0, p.1, p.2]),
+        };
+        let Some(got) = got else { return Ok(false) };
+        // SAFETY: 呼ぶ側が 5 つ分を用意する。got は 5 つまで
+        unsafe { std::ptr::copy_nonoverlapping(got.as_ptr(), to, got.len()) };
+        Ok(true)
+    })
+}
 /// 現在地。accuracy が負＝分からなくなった
 #[unsafe(no_mangle)]
 extern "C" fn ortho_here(at: *mut App, lon: f64, lat: f64, accuracy: f64, time: f64) {

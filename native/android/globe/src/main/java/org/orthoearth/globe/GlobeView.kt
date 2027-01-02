@@ -1,6 +1,7 @@
 package org.orthoearth.globe
 
 import android.content.Context
+import android.graphics.PointF
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
@@ -12,9 +13,11 @@ import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.ViewConfiguration
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
+import org.json.JSONObject
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
@@ -22,6 +25,12 @@ import kotlin.math.hypot
 /** 視点。zoom は Web 版と同じ目盛り */
 data class View(val lon: Double, val lat: Double, val zoom: Double, val pitch: Double = 0.0, val bearing: Double = 0.0)
 
+/** 経度・緯度（度）と高さ（m） */
+data class Spot(val lon: Double, val lat: Double, val height: Double)
+/** 押した建物。height＝地面から屋根の上まで（m。束に無ければ null）・props＝束が持つ属性 */
+data class Building(val height: Double?, val props: Map<String, String>)
+/** 押した答え。spot＝そこの地面（空を押したら null） */
+data class Tap(val spot: Spot?, val building: Building?)
 /** 地図の追いかけ方：追いかけない・現在地を真ん中に・さらに向いている方を上に */
 enum class Follow { Off, Place, Heading }
 /** 束の在りか（フォルダか URL）。buildings＝先に書いた束から順に探す。places＝寄った時の地名（引いた時の地名は world が持つ）・words＝言語ごとの地名の表を並べた所・keep＝一度見た所を端末に控える上限（MB。0＝控えない）・alone＝通信をせず、控えた物だけで描く */
@@ -71,7 +80,54 @@ class GlobeView(context: Context, private val sources: Sources, private val star
 			onError?.invoke(e)
 		}
 	}
-	fun look(v: View) = run { if (core != 0L) Native.look(core, v.lon, v.lat, v.zoom, v.pitch, v.bearing) }
+	/** すぐに移る */
+	fun look(v: View) = soon { Native.look(core, v.lon, v.lat, v.zoom, v.pitch, v.bearing) }
+	/** 飛んで行く。着くか、途中で止められると done（描く糸から） */
+	fun fly(v: View, done: (() -> Unit)? = null) = soon {
+		landed?.invoke()
+		landed = done
+		Native.fly(core, v.lon, v.lat, v.zoom, v.pitch, v.bearing)
+	}
+	private var landed: (() -> Unit)? = null
+	/** 眺めが変わった（描く糸から・多い時は毎コマ） */
+	var onMove: ((View) -> Unit)? = null
+	/** 地図を押した（描く糸から）。建物が在れば、地図の上で色が付く。untap で消える */
+	var onTap: ((Tap) -> Unit)? = null
+	fun untap() = soon { Native.untap(core) }
+	private val five = DoubleArray(5)
+	private fun sight(): View {
+		Native.ask(core, 0, 0.0, 0.0, 0.0, five)
+		return View(five[0], five[1], five[2], five[3], five[4])
+	}
+	/** 今の眺めを、描く糸から渡す */
+	fun view(to: (View) -> Unit) = soon { to(sight()) }
+	/** 地点 → この画面部品の中の画素。height が無ければ地面の上。見えない所は null。答えは描く糸から */
+	fun project(lon: Double, lat: Double, height: Double = Double.NaN, to: (PointF?) -> Unit) = soon {
+		to(if (Native.ask(core, 1, lon, lat, height, five)) PointF(five[0].toFloat(), five[1].toFloat()) else null)
+	}
+	/** 画素 → そこの地面。空なら null。答えは描く糸から */
+	fun unproject(x: Float, y: Float, to: (Spot?) -> Unit) = soon {
+		to(if (Native.ask(core, 2, x.toDouble(), y.toDouble(), 0.0, five)) Spot(five[0], five[1], five[2]) else null)
+	}
+	/** 出典の一覧を、描く糸から渡す。地図のそばに必ず見せる（Credit を置けばよい） */
+	fun credits(to: (List<String>) -> Unit) = soon { to(Native.credits(core).lines().filter(String::isNotEmpty)) }
+	private fun news() {
+		val n = Native.news(core)
+		if (n and 1 != 0) onMove?.invoke(sight())
+		if (n and 2 != 0) onTap?.let { f ->
+			val o = JSONObject(Native.tapped(core))
+			val b = o.optJSONObject("building")?.let { b ->
+				val p = b.getJSONObject("props")
+				Building(if (b.isNull("height")) null else b.getDouble("height"), p.keys().asSequence().associateWith(p::getString))
+			}
+			f(Tap(if (o.has("lon")) Spot(o.getDouble("lon"), o.getDouble("lat"), o.getDouble("height")) else null, b))
+		}
+		if (n and 4 != 0) {
+			val f = landed
+			landed = null
+			f?.invoke()
+		}
+	}
 	// ───────── 現在地と跡（HereFeed が使う。自分で位置を渡してもよい） ─────────
 	/** 追いかけ方が変わった（描く糸から）。指で地図を引っ張ると Off になる */
 	var onFollow: ((Follow) -> Unit)? = null
@@ -162,6 +218,7 @@ class GlobeView(context: Context, private val sources: Sources, private val star
 		if (!showing) return@safely
 		Choreographer.getInstance().postFrameCallback(this)
 		val drew = Native.frame(core)
+		news()
 		onFrame?.invoke(now, drew)
 	}
 
@@ -192,18 +249,36 @@ class GlobeView(context: Context, private val sources: Sources, private val star
 		when (e.actionMasked) {
 			MotionEvent.ACTION_DOWN -> {
 				begin(e)
+				from = PointF(e.x, e.y)
 				hold(true)
 			}
-			MotionEvent.ACTION_POINTER_DOWN -> begin(e)
+			MotionEvent.ACTION_POINTER_DOWN -> {
+				from = null
+				begin(e)
+			}
 			MotionEvent.ACTION_POINTER_UP -> begin(e, e.actionIndex)
-			MotionEvent.ACTION_MOVE -> move(e)
+			MotionEvent.ACTION_MOVE -> {
+				// 押しただけの指の揺れで、地図を動かさない
+				val f = from
+				if (f == null || hypot(e.x - f.x, e.y - f.y) > slop) {
+					from = null
+					move(e)
+				}
+			}
 			MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
 				hold(false)
-				if (e.actionMasked == MotionEvent.ACTION_UP) performClick()
+				val f = from
+				if (e.actionMasked == MotionEvent.ACTION_UP && f != null && e.eventTime - e.downTime < ViewConfiguration.getLongPressTimeout()) {
+					run { if (core != 0L) Native.tap(core, f.x.toDouble(), f.y.toDouble()) }
+					performClick()
+				}
 			}
 		}
 		return true
 	}
+	/** 押した指の初めの所。動かしたら null */
+	private var from: PointF? = null
+	private val slop = ViewConfiguration.get(context).scaledTouchSlop
 	override fun performClick(): Boolean = super.performClick()
 	private fun hold(on: Boolean) = run { if (core != 0L) Native.held(core, on) }
 	private fun move(e: MotionEvent) {

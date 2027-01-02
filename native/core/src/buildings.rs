@@ -21,7 +21,7 @@ const CELLS: usize = 8;
 /// 棟の高さの段（m）
 pub const STEPS: [f32; 12] = [3.0, 5.0, 7.0, 9.0, 12.0, 16.0, 22.0, 30.0, 42.0, 60.0, 90.0, 140.0];
 /// 出し始める zoom・一度に描くタイルの数・GPU に置いてよい大きさ（バイト）
-const FROM: f64 = 13.0;
+pub const FROM: f64 = 13.0;
 const MOST: usize = 90;
 const BUDGET: u64 = 64 << 20;
 /// 遠いタイルは、今要る高さのこの割合までの棟だけを作る＝近づいて足りなくなったら作り直す
@@ -40,9 +40,9 @@ const GROW: f32 = 0.4;
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Corner {
     /// タイルの中心から・足元からの高さ（UNIT 刻み）
-    at: [i16; 4],
+    pub at: [i16; 4],
     /// 棟の高さ（m）
-    tall: f32,
+    pub tall: f32,
 }
 #[derive(Clone, Copy)]
 pub struct Chunk {
@@ -95,10 +95,13 @@ fn cap(tops: &mut [u16], ring: &[[f32; 2]], tall: f32) {
 }
 /// least＝これより低い棟は作らない（m）
 pub fn build(data: &Data, id: Id, least: f32, fine: bool) -> Res<Option<Town>> {
-    let Some(blocks) = data.blocks(id, fine)? else { return Ok(None) };
-    let dem = data.heights(id)?;
+    let Some(blocks) = data.blocks(id, fine, false)? else { return Ok(None) };
+    Ok(raise(&blocks, &data.heights(id)?, id, least, &mut |_, _| {}))
+}
+/// 棟を立てる。each＝1 棟ごとに、その番号（箱、立体の順）と三角形の始まり
+pub fn raise(blocks: &Blocks, dem: &crate::data::Heights, id: Id, least: f32, each: &mut dyn FnMut(usize, usize)) -> Option<Town> {
     let center = id.center();
-    let Blocks { prisms, meshes } = &blocks;
+    let Blocks { prisms, meshes } = blocks;
     // 升の並びは Morton 順＝隣の升が続く
     let mut cells: Vec<Vec<(f32, usize)>> = vec![vec![]; CELLS * CELLS];
     let cell = |x: f32, y: f32| {
@@ -124,6 +127,7 @@ pub fn build(data: &Data, id: Id, least: f32, fine: bool) -> Res<Option<Town>> {
         let (first, from) = (t.indices.len(), t.corners.len());
         let mut steps = [0; STEPS.len() + 1];
         for &(tall, i) in list.iter() {
+            each(i, t.indices.len());
             let mut put = |q: [f32; 2], foot: f64, above: f64| {
                 let p = sub(id.point(q[0] as f64, q[1] as f64, foot + above), center);
                 let s = |v: f64| (v / UNIT).round() as i16;
@@ -188,7 +192,7 @@ pub fn build(data: &Data, id: Id, least: f32, fine: bool) -> Res<Option<Town>> {
         let r = (0..3).map(|k| (hi[k] - lo[k]).powi(2)).sum::<f32>().sqrt() / 2.0 + 1.0;
         t.chunks.push(Chunk { first: first as u32, steps, center, r });
     }
-    Ok((!t.indices.is_empty()).then_some(t))
+    (!t.indices.is_empty()).then_some(t)
 }
 
 /// どの棟を立てるかの決まり（シェーダーと同じ式）
@@ -307,6 +311,9 @@ impl Towns {
     }
     pub fn mesh(&self, id: Id) -> &TownMesh {
         self.kept[&id].mesh.as_ref().unwrap()
+    }
+    pub fn order(&self) -> u32 {
+        self.order
     }
     /// その場所に立っている棟の高さ（m）。d＝目からの距離（遠くて描いていない低い棟は数えない）
     pub fn top_at(&self, lon: f64, lat: f64, d: f64, rule: &Rule) -> f64 {
@@ -462,7 +469,7 @@ mod tests {
         let (face, x, y) = lon_lat_to_xyf(139.767, 35.681);
         let n = (1u32 << 12) as f64;
         let id = Id::of(12, face, (x * n) as u32, (y * n) as u32);
-        let b = data.blocks(id, false).unwrap().unwrap();
+        let b = data.blocks(id, false, false).unwrap().unwrap();
         println!("{} prisms, {} meshes", b.prisms.len(), b.meshes.len());
         assert!(b.prisms.len() > 50 && !b.meshes.is_empty());
         assert!(b.meshes.iter().all(|m| m.z.iter().all(|z| (-50.0..1000.0).contains(z)) && m.xy.iter().flatten().all(|v| (-0.5..1.5).contains(v))));

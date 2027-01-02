@@ -54,6 +54,8 @@ xcrun devicectl device process launch --console --device <端末> org.orthoearth
 
 一度見た所は、端末の控え（`core/src/keep.rs`、上限 300 MB）から開く。目録だけは毎回配信元へ確かめ、届かなければ控えの目録で開く。地名の言葉の表は控えで先に出し、裏で新しくする。
 
+組み込む側の口（Android・iPhone とも `GlobeView`）：`look`（すぐ移る）・`fly`（飛ぶ）・`onMove`（眺めの知らせ）・`onTap`（押した地面と建物。`core/src/pick.rs`）・`project` と `unproject`（地点と画面の行き来）・`credits`（出典。札は Android が `Credit`、iPhone が `GlobeCredit`）。答えと知らせは描く糸から届く。
+
 選んだ範囲の保存は `core/src/save.rs`（部品の口は `globe.saves`）。地図と同じ読み手に同じ所を読ませ、答えを全部取っておく。控えと違い、消すまで残る。束が上げ直されても、保存した時の版で読める。1 度に保存できるのは、段 12 のタイル（約 1.6 km 角）3000 枚まで。
 
 現在地と跡は `core/src/here.rs`。部品の `HereFeed`（Android・iPhone）が端末の位置と向きを渡す。許可は使うアプリが取り、画面に出ている間だけ測る。追いかけも記録もしていない間（`fine = false`）は粗く測り、電池を使わない。跡は `track` で渡したファイルに時刻つきで足していき、外へは送らない。GPX で取り出せる。

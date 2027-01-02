@@ -18,6 +18,13 @@ internal object Native {
 	@JvmStatic external fun held(at: Long, held: Boolean)
 	@JvmStatic external fun hot(at: Long, hot: Boolean)
 	@JvmStatic external fun look(at: Long, lon: Double, lat: Double, zoom: Double, pitch: Double, bearing: Double)
+	@JvmStatic external fun fly(at: Long, lon: Double, lat: Double, zoom: Double, pitch: Double, bearing: Double)
+	@JvmStatic external fun tap(at: Long, x: Double, y: Double)
+	@JvmStatic external fun untap(at: Long)
+	@JvmStatic external fun news(at: Long): Int
+	@JvmStatic external fun tapped(at: Long): String
+	@JvmStatic external fun credits(at: Long): String
+	@JvmStatic external fun ask(at: Long, what: Int, a: Double, b: Double, c: Double, to: DoubleArray): Boolean
 	@JvmStatic external fun here(at: Long, lon: Double, lat: Double, accuracy: Double, time: Double)
 	@JvmStatic external fun head(at: Long, to: Double)
 	@JvmStatic external fun follow(at: Long, how: Int)

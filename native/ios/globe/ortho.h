@@ -30,6 +30,17 @@ void ortho_gesture(Ortho *_Nonnull at, double x0, double y0, double x1, double y
 void ortho_held(Ortho *_Nonnull at, bool held);
 void ortho_look(Ortho *_Nonnull at, OrthoView view);
 void ortho_hot(Ortho *_Nonnull at, bool hot);
+void ortho_fly(Ortho *_Nonnull at, OrthoView view);
+/// 画面の点（画素）を押した。答えは、ortho_news の 2 の印の後に ortho_tapped（JSON）で
+void ortho_tap(Ortho *_Nonnull at, double x, double y);
+void ortho_untap(Ortho *_Nonnull at);
+/// 前に聞いてから起きた事の和：1＝眺めが変わった・2＝押した答えが届いた・4＝飛び終えた
+int32_t ortho_news(Ortho *_Nonnull at);
+size_t ortho_tapped(Ortho *_Nonnull at, char *_Nonnull to, size_t room);
+/// 出典（改行で区切る）
+size_t ortho_credits(Ortho *_Nonnull at, char *_Nonnull to, size_t room);
+/// 数を to（5 つ分）へ書く。what＝0 眺め・1 地点 → 画面（経度・緯度・高さ。高さが NaN なら地面）・2 画面 → 地面
+bool ortho_ask(Ortho *_Nonnull at, int32_t what, double a, double b, double c, double *_Nonnull to);
 /// 現在地。accuracy が負＝分からなくなった・time＝1970 年からの秒
 void ortho_here(Ortho *_Nonnull at, double lon, double lat, double accuracy, double time);
 /// 向き（度・北が 0・時計回り）

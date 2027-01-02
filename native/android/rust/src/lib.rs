@@ -1,7 +1,7 @@
 //! Kotlin（org.orthoearth.globe.Native）から芯を呼ぶ橋。描くのも呼ぶのも、いつも同じ 1 本の糸（GlobeView の描く糸）。
 #![cfg(target_os = "android")]
 use jni::JNIEnv;
-use jni::objects::{JClass, JObject, JString};
+use jni::objects::{JDoubleArray, JClass, JObject, JString};
 use jni::sys::{jboolean, jdouble, jint, jlong, jstring};
 use ndk::native_window::NativeWindow;
 use ortho_core::here::Fix;
@@ -142,6 +142,53 @@ extern "system" fn Java_org_orthoearth_globe_Native_hot(mut env: JNIEnv, _: JCla
     guard(&mut env, (), |_| {
         app(at)?.globe.hot = hot != 0;
         Ok(())
+    })
+}
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_orthoearth_globe_Native_fly(mut env: JNIEnv, _: JClass, at: jlong, lon: jdouble, lat: jdouble, zoom: jdouble, pitch: jdouble, bearing: jdouble) {
+    guard(&mut env, (), |_| Ok(app(at)?.fly(View { lon, lat, zoom, pitch, bearing })))
+}
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_orthoearth_globe_Native_tap(mut env: JNIEnv, _: JClass, at: jlong, x: jdouble, y: jdouble) {
+    guard(&mut env, (), |_| Ok(app(at)?.tap(x, y)))
+}
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_orthoearth_globe_Native_untap(mut env: JNIEnv, _: JClass, at: jlong) {
+    guard(&mut env, (), |_| Ok(app(at)?.untap()))
+}
+/// 起きた事の印（host.rs の MOVED など）
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_orthoearth_globe_Native_news(mut env: JNIEnv, _: JClass, at: jlong) -> jint {
+    guard(&mut env, 0, |_| Ok(app(at)?.news()))
+}
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_orthoearth_globe_Native_tapped(mut env: JNIEnv, _: JClass, at: jlong) -> jstring {
+    guard(&mut env, std::ptr::null_mut(), |env| {
+        let t = app(at)?.tapped();
+        Ok(env.new_string(t).map_err(|e| e.to_string())?.into_raw())
+    })
+}
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_orthoearth_globe_Native_credits(mut env: JNIEnv, _: JClass, at: jlong) -> jstring {
+    guard(&mut env, std::ptr::null_mut(), |env| {
+        let t = app(at)?.attribution();
+        Ok(env.new_string(t).map_err(|e| e.to_string())?.into_raw())
+    })
+}
+/// 数を to へ書く。what＝0 眺め（5 つ）・1 地点 → 画面（a・b・c＝経度・緯度・高さ、2 つ）・2 画面 → 地面（a・b＝画素、3 つ）。無ければ false
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_orthoearth_globe_Native_ask(mut env: JNIEnv, _: JClass, at: jlong, what: jint, a: jdouble, b: jdouble, c: jdouble, to: JDoubleArray) -> jboolean {
+    guard(&mut env, 0, |env| {
+        let app = app(at)?;
+        let v = app.view();
+        let got = match what {
+            0 => Some(vec![v.lon, v.lat, v.zoom, v.pitch, v.bearing]),
+            1 => app.project(a, b, c).map(|p| vec![p.0, p.1]),
+            _ => app.unproject(a, b).map(|p| vec![p.0, p.1, p.2]),
+        };
+        let Some(got) = got else { return Ok(0) };
+        env.set_double_array_region(&to, 0, &got).map_err(|e| e.to_string())?;
+        Ok(1)
     })
 }
 /// 現在地。accuracy が負＝分からなくなった

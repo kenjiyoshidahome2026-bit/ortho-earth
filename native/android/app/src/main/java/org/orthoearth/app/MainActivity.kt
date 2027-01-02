@@ -21,6 +21,7 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 import org.orthoearth.globe.Area
+import org.orthoearth.globe.Credit
 import org.orthoearth.globe.Follow
 import org.orthoearth.globe.GlobeView
 import org.orthoearth.globe.HereFeed
@@ -69,7 +70,7 @@ class MainActivity : Activity() {
 		val start = intent.getStringExtra("view")?.let(::parse) ?: if (web) SCENES[0].at else if (still) STILLS[0].second else if (bench) ROUTE[0] else View(138.5, 36.0, 3.2)
 		globe = GlobeView(this, sources, start, tune)
 		words = label(Gravity.TOP or Gravity.START)
-		val credit = label(Gravity.BOTTOM or Gravity.END).apply { text = "© OpenStreetMap contributors / EqualTiles" }
+		val credit = Credit(this, globe).apply { layoutParams = FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.END) }
 		val box = FrameLayout(this)
 		box.addView(globe)
 		box.addView(words)
@@ -101,6 +102,12 @@ class MainActivity : Activity() {
 		val feed = HereFeed(this, globe).also { this.feed = it }
 		// 歩いたふりの跡は残さない
 		if (!intent.getBooleanExtra("walk", false)) globe.track(File(filesDir, "track.txt"))
+		globe.onTap = { t ->
+			t.building?.let { b ->
+				val rows = listOfNotNull(b.height?.let { "高さ %.0f m".format(it) }) + b.props.toSortedMap().map { (k, v) -> "$k: $v" }
+				tell(rows.joinToString("\n").ifEmpty { "建物" }) { globe.untap() }
+			}
+		}
 		globe.onFollow = { now -> runOnUiThread { way = now; show() } }
 		spot = Button(this).apply { setOnClickListener { begin { globe.follow(if (way == Follow.Off) Follow.Place else if (way == Follow.Place) Follow.Heading else Follow.Off) } } }
 		pen = Button(this).apply {
@@ -181,7 +188,7 @@ class MainActivity : Activity() {
 	}
 	private fun area(a: Area) {
 		AlertDialog.Builder(this).setTitle(a.name).setItems(arrayOf("ここへ移る", if (a.done) "新しくする" else "続きを取る", "消す")) { _, n ->
-			when (n) { 0 -> globe.look(a.view); 1 -> save(a.name, a.id); else -> globe.saves.drop(a.id) { why -> if (why.isNotEmpty()) tell(why) } }
+			when (n) { 0 -> globe.fly(a.view); 1 -> save(a.name, a.id); else -> globe.saves.drop(a.id) { why -> if (why.isNotEmpty()) tell(why) } }
 		}.show()
 	}
 	private fun save(name: String, again: String = "") = globe.saves.plan(name, again) { why -> if (why.isEmpty()) track() else tell(why) }
@@ -207,8 +214,8 @@ class MainActivity : Activity() {
 		}
 	}
 	private fun size(n: Long) = Formatter.formatShortFileSize(this, n)
-	private fun tell(text: String) = runOnUiThread {
-		if (!isDestroyed) AlertDialog.Builder(this).setMessage(if (text == "too wide") "範囲が広すぎます。もっと寄ってください" else text).setPositiveButton("閉じる", null).show()
+	private fun tell(text: String, done: () -> Unit = {}) = runOnUiThread {
+		if (!isDestroyed) AlertDialog.Builder(this).setMessage(if (text == "too wide") "範囲が広すぎます。もっと寄ってください" else text).setPositiveButton("閉じる", null).setOnDismissListener { done() }.show()
 	}
 	/** 他のアプリへ、文として渡す */
 	private fun share() = globe.gpx { t ->

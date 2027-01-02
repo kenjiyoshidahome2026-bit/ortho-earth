@@ -150,7 +150,7 @@ impl Here {
     }
     /// 描く物：地面に敷く面と線・地名の上に貼る点。ground＝経緯度 → 地面の高さ
     pub fn draw(&self, now: Instant, eye: &Eye, dpr: f64, ground: impl Fn(f64, f64) -> f64) -> (Vec<Corner2>, Vec<Stamp>) {
-        let mut p = Pen { eye, cull: Cull::new(eye), under: vec![], over: vec![] };
+        let mut p = Pen::new(eye);
         let at = self.at(now);
         self.track.draw(&mut p, at);
         let mut out = std::mem::take(&mut p.under);
@@ -199,13 +199,16 @@ pub struct Step {
     pub led: bool,
 }
 /// 目から見た座標（右・上・奥）で、面と線を作る
-struct Pen<'a> {
+pub(crate) struct Pen<'a> {
     eye: &'a Eye,
     cull: Cull,
-    under: Vec<Corner2>,
-    over: Vec<Corner2>,
+    pub under: Vec<Corner2>,
+    pub over: Vec<Corner2>,
 }
-impl Pen<'_> {
+impl<'a> Pen<'a> {
+    pub fn new(eye: &'a Eye) -> Pen<'a> {
+        Pen { eye, cull: Cull::new(eye), under: vec![], over: vec![] }
+    }
     fn look(&self, p: V3) -> V3 {
         let v = sub(p, self.eye.pos);
         [dot(v, self.eye.right), dot(v, self.eye.up), dot(v, self.eye.fwd)]
@@ -219,7 +222,7 @@ impl Pen<'_> {
         let e = self.eye;
         Corner2 { at: [(2.0 * x / e.w * z) as f32, (2.0 * y / e.h * z) as f32, z as f32], local: local.map(|v| v as f32), color: [c[0], c[1], c[2], a] }
     }
-    fn fan(&mut self, mid: V3, rim: &[V3], [inner, outer]: [([u8; 3], u8); 2]) {
+    pub fn fan(&mut self, mid: V3, rim: &[V3], [inner, outer]: [([u8; 3], u8); 2]) {
         let f = self.eye.focal;
         let Some(m) = self.see(mid) else { return };
         let rim: Vec<_> = rim.iter().map(|&p| self.see(p)).collect();
@@ -232,7 +235,7 @@ impl Pen<'_> {
         }
     }
     /// 両端の丸い線。half＝太さの半分（目盛り px）
-    fn line(&mut self, a: V3, b: V3, half: f64, c: [u8; 3], alpha: u8) {
+    pub fn line(&mut self, a: V3, b: V3, half: f64, c: [u8; 3], alpha: u8) {
         if let Some(q) = self.span(self.look(a), self.look(b), half) {
             self.quad(q, half, c, alpha, false);
         }

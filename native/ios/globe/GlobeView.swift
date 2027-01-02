@@ -36,6 +36,33 @@ public struct GlobeSources {
 		return (one + buildings.map { ("buildings", $0) } + kept).compactMap { k, v in v.map { "\(k)=\($0)" } }.joined(separator: "\n")
 	}
 }
+/// 押した答え。spot＝そこの地面の経度・緯度・高さ（空を押したら nil）・building＝そこに見えている建物
+public struct GlobeTap: Decodable {
+	public struct Building: Decodable {
+		/// 地面から屋根の上まで（m。束に無ければ nil）
+		public let height: Double?
+		/// 束が持つ属性
+		public let props: [String: String]
+	}
+	let lon, lat, height: Double?
+	public let building: Building?
+	public var spot: (lon: Double, lat: Double, height: Double)? {
+		guard let lon, let lat, let height else { return nil }
+		return (lon, lat, height)
+	}
+}
+/// 出典の札。地図の隅に重ねて置く。地図のデータの決まりで、出典は必ず見せる
+public final class GlobeCredit: UILabel {
+	public init(_ globe: GlobeView) {
+		super.init(frame: .zero)
+		textColor = .white
+		backgroundColor = UIColor(white: 0, alpha: 0.4)
+		font = .systemFont(ofSize: 10)
+		numberOfLines = 0
+		globe.credits { [weak self] list in DispatchQueue.main.async { self?.text = " " + list.joined(separator: " / ") + " " } }
+	}
+	@available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+}
 /// 地図の追いかけ方：追いかけない・現在地を真ん中に・さらに向いている方を上に
 public enum GlobeFollow: Int32 { case off, place, heading }
 /// 絵の質と速さの加減。意味と初めの値は Android の Tune と同じ
@@ -100,7 +127,47 @@ public final class GlobeView: UIView {
 		if w > 0, h > 0 { painter.run { [painter] in painter.show(w, h) } }
 	}
 
-	public func look(_ v: GlobeSpot) { painter.run { [painter] in painter.look(v) } }
+	/// すぐに移る
+	public func look(_ v: GlobeSpot) { painter.soon { ortho_look($0, v.raw) } }
+	/// 飛んで行く。着くか、途中で止められると done（描く糸から）
+	public func fly(_ v: GlobeSpot, _ done: (() -> Void)? = nil) {
+		painter.soon { [painter] in
+			painter.landed?()
+			painter.landed = done
+			ortho_fly($0, v.raw)
+		}
+	}
+	/// 眺めが変わった（描く糸から・多い時は毎コマ）
+	public var onMove: ((GlobeSpot) -> Void)? {
+		get { painter.onMove }
+		set { painter.run { [painter] in painter.onMove = newValue } }
+	}
+	/// 地図を押した（描く糸から）。建物が在れば、地図の上で色が付く。untap で消える
+	public var onTap: ((GlobeTap) -> Void)? {
+		get { painter.onTap }
+		set { painter.run { [painter] in painter.onTap = newValue } }
+	}
+	public func untap() { painter.soon { ortho_untap($0) } }
+	/// 今の眺めを、描く糸から渡す
+	public func spot(_ to: @escaping (GlobeSpot) -> Void) { painter.soon { [painter] in to(painter.sight($0)) } }
+	/// 地点 → この画面部品の中の点。height が無ければ地面の上。見えない所は nil。答えは描く糸から
+	public func project(lon: Double, lat: Double, height: Double = .nan, _ to: @escaping (CGPoint?) -> Void) {
+		painter.soon { [painter] in
+			var n = [Double](repeating: 0, count: 5)
+			to(ortho_ask($0, 1, lon, lat, height, &n) ? CGPoint(x: n[0] / painter.scale, y: n[1] / painter.scale) : nil)
+		}
+	}
+	/// 点 → そこの地面の経度・緯度・高さ。空なら nil。答えは描く糸から
+	public func unproject(_ p: CGPoint, _ to: @escaping ((lon: Double, lat: Double, height: Double)?) -> Void) {
+		painter.soon { [painter] in
+			var n = [Double](repeating: 0, count: 5)
+			to(ortho_ask($0, 2, p.x * painter.scale, p.y * painter.scale, 0, &n) ? (lon: n[0], lat: n[1], height: n[2]) : nil)
+		}
+	}
+	/// 出典の一覧を、描く糸から渡す。地図のそばに必ず見せる（GlobeCredit を置けばよい）
+	public func credits(_ to: @escaping ([String]) -> Void) {
+		painter.soon { [painter] core in to(painter.whole { ortho_credits(core, $0, $1) }.split(separator: "\n").map(String.init)) }
+	}
 	// ───────── 現在地と跡（HereFeed が使う。自分で位置を渡してもよい） ─────────
 	/// 追いかけ方が変わった（描く糸から）。指で地図を引っ張ると off になる
 	public var onFollow: ((GlobeFollow) -> Void)? {
@@ -159,9 +226,18 @@ public final class GlobeView: UIView {
 		let first = fingers.isEmpty
 		fingers += touches.filter { !fingers.contains($0) }
 		begin()
+		pressed = first && fingers.count == 1 ? (fingers[0].location(in: self), fingers[0].timestamp) : nil
 		if first { painter.run { [painter] in painter.held(true) } }
 	}
-	override public func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { leave(touches) }
+	override public func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+		if let (p, t) = pressed, let now = touches.first?.timestamp, now - t < 0.5 {
+			painter.soon { [painter] in ortho_tap($0, p.x * painter.scale, p.y * painter.scale) }
+		}
+		pressed = nil
+		leave(touches)
+	}
+	/// 押した指の初めの所と時刻。動かしたら nil
+	private var pressed: (CGPoint, TimeInterval)?
 	override public func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { leave(touches) }
 	private func leave(_ touches: Set<UITouch>) {
 		fingers.removeAll { touches.contains($0) }
@@ -170,6 +246,12 @@ public final class GlobeView: UIView {
 	}
 	override public func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
 		guard !fingers.isEmpty else { return }
+		// 押しただけの指の揺れで、地図を動かさない
+		if let (p, _) = pressed {
+			let q = fingers[0].location(in: self)
+			if hypot(q.x - p.x, q.y - p.y) < 8 { return }
+			pressed = nil
+		}
 		let now = measure(), was = before, k = painter.scale
 		let two = fingers.count >= 2 && was.gap > 0 && now.gap > 0
 		if two, tilting == nil {
@@ -194,6 +276,9 @@ private final class Painter: Thread, @unchecked Sendable {
 	var onFrame: ((Double, Bool) -> Void)?
 	var onError: ((String) -> Void)?
 	var onFollow: ((GlobeFollow) -> Void)?
+	var onMove: ((GlobeSpot) -> Void)?
+	var onTap: ((GlobeTap) -> Void)?
+	var landed: (() -> Void)?
 	// ここから描く糸だけが触る（loop は ready の後なら、どこから読んでもよい）
 	private var core: OpaquePointer?
 	private var link: CADisplayLink?
@@ -311,7 +396,21 @@ private final class Painter: Thread, @unchecked Sendable {
 	func warm() {
 		if let core { ortho_hot(core, ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue) }
 	}
-	func look(_ v: GlobeSpot) { if let core { ortho_look(core, v.raw) } }
+	func sight(_ core: OpaquePointer) -> GlobeSpot {
+		var n = [Double](repeating: 0, count: 5)
+		_ = ortho_ask(core, 0, 0, 0, 0, &n)
+		return GlobeSpot(n[0], n[1], n[2], n[3], n[4])
+	}
+	private func news(_ core: OpaquePointer) {
+		let n = ortho_news(core)
+		if n & 1 != 0, let onMove { onMove(sight(core)) }
+		if n & 2 != 0, let onTap, let t = try? JSONDecoder().decode(GlobeTap.self, from: Data(whole { ortho_tapped(core, $0, $1) }.utf8)) { onTap(t) }
+		if n & 4 != 0 {
+			let f = landed
+			landed = nil
+			f?()
+		}
+	}
 	func held(_ on: Bool) { if let core { ortho_held(core, on) } }
 	func gesture(_ a: (Double, Double), _ b: (Double, Double), _ scale: Double, _ turn: Double, _ tilt: Double) {
 		guard let core else { return }
@@ -326,6 +425,7 @@ private final class Painter: Thread, @unchecked Sendable {
 		guard shown, let core else { return }
 		let drew = ortho_frame(core)
 		if drew < 0 { return fail() }
+		news(core)
 		onFrame?(link.timestamp, drew == 1)
 	}
 }

@@ -113,6 +113,10 @@ pub struct Prism {
     pub tall: f32,
     /// 足元の標高
     pub ground: Option<f32>,
+    /// 束が持つ属性（頼まれた時だけ）
+    pub props: Vec<(String, String)>,
+    /// 高さが束に在った
+    pub known: bool,
 }
 /// 三角形のままの 1 棟。z＝足元から（m）
 pub struct Solid {
@@ -129,7 +133,7 @@ pub struct Blocks {
 /// 高さの無い棟（m）
 const USUAL: f32 = 10.0;
 /// 建物のタイル（MLT）→ 箱と立体。立体の層は独自の約束（packages/tile-formats/src/mlt-mesh.ts）なので自分で読む
-pub fn decode_blocks(bytes: &[u8]) -> Res<Blocks> {
+pub fn decode_blocks(bytes: &[u8], props: bool) -> Res<Blocks> {
     use mlt_core::{Decoder, Layer as Mlt, LendingIterator, Parser};
     let mut out = Blocks::default();
     let mut all = Bytes { b: bytes, at: 0 };
@@ -158,8 +162,13 @@ pub fn decode_blocks(bytes: &[u8]) -> Res<Blocks> {
             while let Some(f) = it.next() {
                 let f = f.map_err(err)?;
                 let [mut height, mut least, mut tall, mut ground] = [None; 4];
+                let mut told = vec![];
                 for p in f.iter_properties() {
-                    let slot = match p.name().to_string().as_str() {
+                    let name = p.name().to_string();
+                    if props {
+                        told.push((name.clone(), text(&p.value())));
+                    }
+                    let slot = match name.as_str() {
                         "height" => &mut height,
                         "min_height" => &mut least,
                         "tall" => &mut tall,
@@ -183,7 +192,7 @@ pub fn decode_blocks(bytes: &[u8]) -> Res<Blocks> {
                     let mut rings = vec![ring(p.exterior())];
                     if rings[0].len() > 2 {
                         rings.extend(p.interiors().iter().map(ring).filter(|r| r.len() > 2));
-                        out.prisms.push(Prism { rings, base, top, tall: some(tall).unwrap_or(top), ground });
+                        out.prisms.push(Prism { rings, base, top, tall: some(tall).unwrap_or(top), ground, props: told.clone(), known: some(height).is_some() });
                     }
                 };
                 match f.geometry() {
@@ -577,11 +586,11 @@ impl Data {
         self.blocks.iter().filter_map(|b| b.orders.last().copied()).max()
     }
     /// 読めない束は飛ばして次を見る。fine＝軽い束（2 つ以上在る時の先頭）を後回しにする＝升で作った箱の、縁のぎざぎざを近くで見せない
-    pub fn blocks(&self, id: Id, fine: bool) -> Res<Option<Blocks>> {
+    pub fn blocks(&self, id: Id, fine: bool, props: bool) -> Res<Option<Blocks>> {
         let mut bad = None;
         let light = (fine && self.blocks.len() > 1) as usize;
         for b in self.blocks[light..].iter().chain(&self.blocks[..light]).filter(|b| b.orders.contains(&id.order)) {
-            match b.tile(id).and_then(|t| t.map(|t| decode_blocks(&t)).transpose()) {
+            match b.tile(id).and_then(|t| t.map(|t| decode_blocks(&t, props)).transpose()) {
                 Ok(None) => {}
                 Ok(t) => return Ok(t),
                 Err(e) => bad = Some(e),

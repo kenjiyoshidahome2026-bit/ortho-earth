@@ -20,7 +20,7 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
 /// -lang ja（local＝土地の名前・none＝出さない）・-samples 1・-aniso 2・-lean NO・-roads 1・-budget 200（MB）・-far 0・-trim NO・-thin 0・-small 0・-most 500000・-ease NO・-fps 120・-signs NO・-keep 0（見た所を端末に控えない）・-alone YES（控えだけで描く）・-walk YES（歩いたふりをして、跡と追いかけを見る）で加減を変える
 final class Main: UIViewController {
 	private var globe: GlobeView!
-	private let words = Main.label(), credit = Main.label()
+	private let words = Main.label()
 	private var bench: Bench?
 	private var feed: HereFeed?
 	private var way = GlobeFollow.off, recording = false
@@ -52,8 +52,8 @@ final class Main: UIViewController {
 		let start = args.string(forKey: "view").flatMap(Main.spot) ?? plan?.start ?? GlobeSpot(138.5, 36, 3.2)
 		globe = GlobeView(sources: s, start: start, tune: t)
 		view = globe
-		credit.text = " © OpenStreetMap contributors / EqualTiles "
-		for (l, edge) in [(words, true), (credit, false)] {
+		let credit = GlobeCredit(globe)
+		for (l, edge) in [(words, true), (credit, false)] as [(UILabel, Bool)] {
 			view.addSubview(l)
 			l.translatesAutoresizingMaskIntoConstraints = false
 			let safe = view.safeAreaLayoutGuide
@@ -89,6 +89,13 @@ final class Main: UIViewController {
 		feed = HereFeed(globe)
 		// 歩いたふりの跡は残さない
 		if !UserDefaults.standard.bool(forKey: "walk") { globe.track(FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("track.txt")) }
+		globe.onTap = { [weak self] t in
+			guard let b = t.building else { return }
+			var rows: [String] = b.props.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }
+			if let h = b.height { rows.insert(String(format: "高さ %.0f m", h), at: 0) }
+			let text = rows.joined(separator: "\n")
+			DispatchQueue.main.async { self?.tell(text.isEmpty ? "建物" : text) { self?.globe.untap() } }
+		}
 		globe.onFollow = { [weak self] now in DispatchQueue.main.async { self?.way = now; self?.show() } }
 		spot.addAction(UIAction { [weak self] _ in
 			guard let self else { return }
@@ -139,7 +146,7 @@ final class Main: UIViewController {
 	}
 	private func area(_ a: GlobeArea) {
 		let sheet = UIAlertController(title: a.name, message: nil, preferredStyle: .actionSheet)
-		sheet.addAction(UIAlertAction(title: "ここへ移る", style: .default) { [globe] _ in globe?.look(a.spot) })
+		sheet.addAction(UIAlertAction(title: "ここへ移る", style: .default) { [globe] _ in globe?.fly(a.spot) })
 		sheet.addAction(UIAlertAction(title: a.done ? "新しくする" : "続きを取る", style: .default) { [weak self] _ in self?.save(a.name, again: a.id) })
 		sheet.addAction(UIAlertAction(title: "消す", style: .destructive) { [globe] _ in globe?.saves.drop(a.id) })
 		ask(sheet)
@@ -180,9 +187,9 @@ final class Main: UIViewController {
 			}
 		}
 	}
-	private func tell(_ text: String) {
+	private func tell(_ text: String, _ done: @escaping () -> Void = {}) {
 		let sheet = UIAlertController(title: text == "too wide" ? "範囲が広すぎます。もっと寄ってください" : text, message: nil, preferredStyle: .alert)
-		sheet.addAction(UIAlertAction(title: "閉じる", style: .cancel))
+		sheet.addAction(UIAlertAction(title: "閉じる", style: .cancel) { _ in done() })
 		present(sheet, animated: true)
 	}
 	private static func size(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
