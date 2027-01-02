@@ -1,4 +1,5 @@
 //! 束を「この番地のタイル」に要る形で渡す：地図の層と標高（v3/src/data.ts から）。
+use crate::keep::Keep;
 use crate::bundle::{Bundle, Res, err, inflate};
 use crate::hpxd;
 use crate::math::Id;
@@ -92,8 +93,8 @@ struct Vectors {
     tiles: Lru<Tile>,
 }
 impl Vectors {
-    fn open(at: &str, keep: usize) -> Res<Vectors> {
-        Ok(Vectors { bundle: Bundle::open(at, "vector")?, tiles: Lru::new(keep) })
+    fn open(at: &str, hold: usize, keep: Option<&Arc<Keep>>) -> Res<Vectors> {
+        Ok(Vectors { bundle: Bundle::open(at, "vector", keep)?, tiles: Lru::new(hold) })
     }
     fn tile(&self, id: Id) -> Res<Option<Arc<Tile>>> {
         self.tiles.get(id, || self.bundle.tile(id)?.map(|b| decode(&b)).transpose())
@@ -488,6 +489,16 @@ pub struct Sources {
     pub places: Option<String>,
     /// 言語ごとの地名の表を並べた所（<言語>.json）
     pub words: Option<String>,
+    /// 取りに行った物を控えるフォルダ。None＝控えない
+    pub keep: Option<Kept>,
+}
+#[derive(Clone)]
+pub struct Kept {
+    pub dir: String,
+    /// 上限（バイト）
+    pub most: u64,
+    /// 通信をしない（控えに在る物だけで描く）
+    pub alone: bool,
 }
 pub struct Data {
     map: Vectors,
@@ -499,21 +510,24 @@ pub struct Data {
     blocks: Vec<Bundle>,
     places: Option<Bundle>,
     words: Option<String>,
+    pub keep: Option<Arc<Keep>>,
     pub attribution: Vec<String>,
     /// 読めなかった束とそのわけ（地図の束だけは必須）
     pub problems: Vec<String>,
 }
 impl Data {
     pub fn open(s: &Sources) -> Res<Data> {
+        let keep = s.keep.as_ref().map(|k| Keep::open(&k.dir, k.most, k.alone));
+        let keep = keep.as_ref();
         let mut problems = vec![];
         let mut note = |e: String| problems.push(e);
-        let map = Vectors::open(&s.map, 40)?;
-        let patch = s.patch.as_ref().and_then(|u| Vectors::open(u, 24).map_err(&mut note).ok());
-        let dem = s.dem.as_ref().and_then(|u| Bundle::open(u, "raster-dem").map_err(&mut note).ok());
-        let world = s.world.as_ref().and_then(|u| Vectors::open(u, 24).map_err(&mut note).ok());
-        let coast = s.coast.as_ref().and_then(|u| Vectors::open(u, 40).map_err(&mut note).ok());
-        let blocks: Vec<Bundle> = s.buildings.iter().filter_map(|u| Bundle::open(u, "vector").map_err(&mut note).ok()).collect();
-        let places = s.places.as_ref().and_then(|u| Bundle::open(u, "vector").map_err(&mut note).ok());
+        let map = Vectors::open(&s.map, 40, keep)?;
+        let patch = s.patch.as_ref().and_then(|u| Vectors::open(u, 24, keep).map_err(&mut note).ok());
+        let dem = s.dem.as_ref().and_then(|u| Bundle::open(u, "raster-dem", keep).map_err(&mut note).ok());
+        let world = s.world.as_ref().and_then(|u| Vectors::open(u, 24, keep).map_err(&mut note).ok());
+        let coast = s.coast.as_ref().and_then(|u| Vectors::open(u, 40, keep).map_err(&mut note).ok());
+        let blocks: Vec<Bundle> = s.buildings.iter().filter_map(|u| Bundle::open(u, "vector", keep).map_err(&mut note).ok()).collect();
+        let places = s.places.as_ref().and_then(|u| Bundle::open(u, "vector", keep).map_err(&mut note).ok());
         let mut attribution: Vec<String> = vec![];
         for b in [Some(&map.bundle), dem.as_ref(), world.as_ref().map(|v| &v.bundle), coast.as_ref().map(|v| &v.bundle)].into_iter().flatten().chain(&blocks).chain(&places) {
             let a = b.attribution().to_string();
@@ -521,7 +535,7 @@ impl Data {
                 attribution.push(a);
             }
         }
-        Ok(Data { map, patch, dem, dems: Lru::new(48), world, coast, blocks, places, words: s.words.clone(), attribution, problems })
+        Ok(Data { map, patch, dem, dems: Lru::new(48), world, coast, blocks, places, words: s.words.clone(), keep: keep.cloned(), attribution, problems })
     }
     /// 地名の束が持つ段と、引いた時の地名（段 0）が在るか
     pub fn place_orders(&self) -> (Vec<u32>, bool) {
@@ -548,7 +562,7 @@ impl Data {
     /// 言語ごとの地名の表。無い言語は None
     pub fn words(&self, lang: &str) -> Res<Option<Words>> {
         let Some(at) = self.words.as_ref().filter(|_| WORDED.contains(&lang)) else { return Ok(None) };
-        Words::read(&crate::bundle::whole(at, &format!("{lang}.json"))?).map(Some)
+        Words::read(&crate::bundle::whole(at, &format!("{lang}.json"), self.keep.as_ref())?).map(Some)
     }
     /// 建物を持つ段
     pub fn block_order(&self) -> Option<u32> {

@@ -1,12 +1,14 @@
 //! EqualTiles の束を読む（PMTiles v3）。置き場は、手元のフォルダか URL。Web 版と同じファイルを、同じ頼み方で読む。
+use crate::keep::Keep;
 use crate::math::Id;
 use flate2::read::{DeflateDecoder, GzDecoder};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub type Res<T> = Result<T, String>;
 pub fn err(e: impl std::fmt::Display) -> String {
@@ -23,9 +25,23 @@ struct Source {
     /// URL に付ける版の印（data.ts の versioned と同じ形＝配信側の控えを Web 版と共に使う）
     made: String,
     bytes: HashMap<String, u64>,
+    keep: Option<Arc<Keep>>,
+    /// 配信元に届かず、控えの目録で開いた。今の目録と同じと分かるまで、通信で中身を取らない＝上げ直した束の別の所を読まない
+    old: Mutex<Option<Old>>,
 }
+struct Old {
+    catalog: Vec<u8>,
+    /// 次に確かめてよい時
+    next: Instant,
+    changed: bool,
+}
+const ALONE: &str = "not kept on this device, and the network is off";
+/// 控えが在る時に、配信元の返事を待つ長さ
+const PATIENCE: Duration = Duration::from_secs(4);
+/// 届かなかった後、次に確かめるまで
+const PAUSE: Duration = Duration::from_secs(5);
 impl Source {
-    fn new(at: &str) -> Source {
+    fn new(at: &str, keep: Option<&Arc<Keep>>) -> Source {
         let place = if at.starts_with("http://") || at.starts_with("https://") {
             // 暗号は ring＝C の大きな部品（aws-lc）を持ち込まない。2 つ目からの束では、もう決まっている
             #[allow(deprecated)]
@@ -38,17 +54,82 @@ impl Source {
         } else {
             Place::Dir(at.into())
         };
-        Source { place, made: String::new(), bytes: HashMap::new() }
+        Source { place, made: String::new(), bytes: HashMap::new(), keep: keep.cloned(), old: Mutex::new(None) }
     }
     fn catalog(&self) -> Res<Vec<u8>> {
         let b = match &self.place {
             Place::Dir(d) => std::fs::read(d.join("index.json")).map_err(|e| format!("{}: {e}", d.display()))?,
-            Place::Web { base, agent } => {
-                let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-                get(agent, &format!("{base}index.json?t={}", now / 300), None)?
+            Place::Web { base, .. } => {
+                let (b, old) = self.latest(&format!("{base}index.json"), &format!("?t={}", five_minutes()))?;
+                if old {
+                    *self.old.lock().unwrap() = Some(Old { catalog: b.clone(), next: Instant::now() + PAUSE, changed: false });
+                }
+                b
             }
         };
         if b.starts_with(&[0x1f, 0x8b]) { gunzip(&b) } else { Ok(b) }
+    }
+    /// 変わりうる物：まず配信元へ。届かなければ控え（その時は true）
+    fn latest(&self, url: &str, mark: &str) -> Res<(Vec<u8>, bool)> {
+        let Place::Web { agent, .. } = &self.place else { return Err(format!("{url}: not on the web")) };
+        let Some(k) = &self.keep else { return Ok((get(agent, &format!("{url}{mark}"), None)?, false)) };
+        let kept = k.get(url);
+        if (k.alone || k.down.load(Ordering::Relaxed))
+            && let Some(b) = kept
+        {
+            return Ok((b, true));
+        }
+        if k.alone {
+            return Err(format!("{url}: {ALONE}"));
+        }
+        let got = match &kept {
+            Some(_) => once(agent, &format!("{url}{mark}"), None, Some(PATIENCE)).map_err(|e| (reached(&e), format!("{url}: {e}"))),
+            None => get(agent, &format!("{url}{mark}"), None).map_err(|e| (true, e)),
+        };
+        match (got, kept) {
+            (Ok(b), kept) => {
+                if kept.as_ref() != Some(&b) {
+                    k.put(url, &b);
+                }
+                Ok((b, false))
+            }
+            (Err((reached, e)), Some(b)) => {
+                log::warn!("{e}; opened from what was kept");
+                k.down.store(!reached, Ordering::Relaxed);
+                Ok((b, true))
+            }
+            (Err((_, e)), None) => Err(e),
+        }
+    }
+    /// 控えの目録で開いた束は、今の目録と同じかを確かめてから通信する
+    fn sure(&self) -> Res<()> {
+        if self.keep.as_ref().is_some_and(|k| k.alone) {
+            return Err(ALONE.into());
+        }
+        let mut slot = self.old.lock().unwrap();
+        let (Some(o), Place::Web { base, agent }) = (&mut *slot, &self.place) else { return Ok(()) };
+        if o.changed {
+            return Err(format!("{base}: a newer version is out; open the globe again"));
+        }
+        if Instant::now() < o.next {
+            return Err(format!("{base}: out of reach"));
+        }
+        match once(agent, &format!("{base}index.json?t={}", five_minutes()), None, Some(PATIENCE)) {
+            Err(e) => {
+                o.next = Instant::now() + PAUSE;
+                return Err(format!("{base}: {e}"));
+            }
+            Ok(b) if b != o.catalog => {
+                o.changed = true;
+                return Err(format!("{base}: a newer version is out; open the globe again"));
+            }
+            Ok(_) => {}
+        }
+        if let Some(k) = &self.keep {
+            k.down.store(false, Ordering::Relaxed);
+        }
+        *slot = None;
+        Ok(())
     }
     /// ファイルの from から len バイトまで（終わりに届けば短い）
     fn range(&self, file: &str, from: u64, len: u64) -> Res<Vec<u8>> {
@@ -63,27 +144,50 @@ impl Source {
             Place::Web { base, agent } => {
                 let name = file.rsplit('/').next().unwrap_or(file);
                 let v = format!("{}-{}", self.made, self.bytes.get(name).unwrap_or(&0)).replace(':', "%3A").replace('+', "%2B");
-                get(agent, &format!("{base}{file}?v={v}"), Some((from, len)))
+                let url = format!("{base}{file}?v={v}");
+                // 焼いた時刻の無い束は、中身が変わっても URL が同じ＝控えない
+                let keep = self.keep.as_ref().filter(|_| !self.made.is_empty()).map(|k| (k, format!("{url}|{from}-{len}")));
+                if let Some(b) = keep.as_ref().and_then(|(k, key)| k.get(key)) {
+                    return Ok(b);
+                }
+                self.sure()?;
+                let b = get(agent, &url, Some((from, len)))?;
+                if let Some((k, key)) = keep {
+                    k.put(&key, &b);
+                }
+                Ok(b)
             }
         }
     }
 }
+/// 目録の URL に付ける、5 分ごとに変わる印
+fn five_minutes() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()) / 300
+}
+/// 配信元が返事をした上での失敗か
+fn reached(e: &ureq::Error) -> bool {
+    matches!(e, ureq::Error::StatusCode(_))
+}
+fn once(agent: &ureq::Agent, url: &str, range: Option<(u64, u64)>, patience: Option<Duration>) -> Result<Vec<u8>, ureq::Error> {
+    let mut q = agent.get(url);
+    if let Some((a, n)) = range {
+        q = q.header("Range", format!("bytes={a}-{}", a + n - 1));
+    }
+    let mut r = match patience {
+        Some(t) => q.config().timeout_global(Some(t)).build().call()?,
+        None => q.call()?,
+    };
+    let partial = r.status().as_u16() == 206;
+    let b = r.body_mut().with_config().limit(256 << 20).read_to_vec()?;
+    Ok(match range {
+        // Range を知らないサーバーは全部を返す
+        Some((a, n)) if !partial => b.get(a as usize..).map_or(vec![], |s| s[..s.len().min(n as usize)].to_vec()),
+        _ => b,
+    })
+}
 /// 途切れた・混んでいる（429・5xx）なら、少し待って 1 度だけ取り直す
 fn get(agent: &ureq::Agent, url: &str, range: Option<(u64, u64)>) -> Res<Vec<u8>> {
-    let once = || {
-        let mut q = agent.get(url);
-        if let Some((a, n)) = range {
-            q = q.header("Range", format!("bytes={a}-{}", a + n - 1));
-        }
-        let mut r = q.call()?;
-        let partial = r.status().as_u16() == 206;
-        let b = r.body_mut().with_config().limit(256 << 20).read_to_vec()?;
-        Ok::<_, ureq::Error>(match range {
-            // Range を知らないサーバーは全部を返す
-            Some((a, n)) if !partial => b.get(a as usize..).map_or(vec![], |s| s[..s.len().min(n as usize)].to_vec()),
-            _ => b,
-        })
-    };
+    let once = || once(agent, url, range, None);
     match once() {
         Err(ureq::Error::StatusCode(s)) if s != 429 && s < 500 => Err(format!("{url}: HTTP {s}")),
         Err(_) => {
@@ -94,10 +198,11 @@ fn get(agent: &ureq::Agent, url: &str, range: Option<(u64, u64)>) -> Res<Vec<u8>
     }
 }
 /// 束ではない 1 つのファイルを丸ごと読む（gzip のまま返す置き場も在る）
-pub fn whole(at: &str, file: &str) -> Res<Vec<u8>> {
-    let b = match Source::new(at).place {
+pub fn whole(at: &str, file: &str, keep: Option<&Arc<Keep>>) -> Res<Vec<u8>> {
+    let src = Source::new(at, keep);
+    let b = match &src.place {
         Place::Dir(d) => std::fs::read(d.join(file)).map_err(err)?,
-        Place::Web { base, agent } => get(&agent, &format!("{base}{file}"), None)?,
+        Place::Web { base, .. } => src.latest(&format!("{base}{file}"), "")?.0,
     };
     if b.starts_with(&[0x1f, 0x8b]) { gunzip(&b) } else { Ok(b) }
 }
@@ -288,8 +393,8 @@ pub struct Bundle {
     open: Mutex<HashMap<String, Arc<Archive>>>,
 }
 impl Bundle {
-    pub fn open(at: &str, kind: &str) -> Res<Bundle> {
-        let mut src = Source::new(at);
+    pub fn open(at: &str, kind: &str, keep: Option<&Arc<Keep>>) -> Res<Bundle> {
+        let mut src = Source::new(at, keep);
         let c: Value = serde_json::from_slice(&src.catalog()?).map_err(|e| format!("{at}: {e}"))?;
         let text = |k: &str| c[k].as_str();
         let num = |v: &Value, k: &str| v[k].as_u64().map(|n| n as u32);
@@ -363,5 +468,106 @@ impl Source {
     fn know(&mut self, file: &str, entry: &Value) {
         let name = file.rsplit('/').next().unwrap_or(file).to_string();
         self.bytes.insert(name, entry["bytes"].as_u64().unwrap_or(0));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::lon_lat_to_xyf;
+    use std::io::Write;
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
+
+    /// 手元のフォルダを配る、試しのサーバー。数＝受けた頼み
+    struct Server {
+        at: String,
+        asked: Arc<AtomicUsize>,
+        up: Arc<AtomicBool>,
+        made: Arc<Mutex<Option<&'static str>>>,
+    }
+    fn serve(dir: String) -> Server {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let s = Server { at: format!("http://{}", l.local_addr().unwrap()), asked: Default::default(), up: Arc::new(true.into()), made: Default::default() };
+        let (asked, up, made) = (s.asked.clone(), s.up.clone(), s.made.clone());
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let mut c = c.unwrap();
+                // 落ちた時は、返事をせずに切る
+                if !up.load(Ordering::SeqCst) {
+                    continue;
+                }
+                let (mut b, mut one) = (vec![], [0]);
+                while !b.ends_with(b"\r\n\r\n") && c.read(&mut one).unwrap_or(0) > 0 {
+                    b.push(one[0]);
+                }
+                asked.fetch_add(1, Ordering::SeqCst);
+                let q = String::from_utf8(b).unwrap().to_lowercase();
+                let file = q.split(['?', ' ']).nth(1).unwrap();
+                let mut body = std::fs::read(format!("{dir}{file}")).unwrap();
+                if let Some(m) = made.lock().unwrap().filter(|_| file.ends_with(".json")) {
+                    let mut c: Value = serde_json::from_slice(&body).unwrap();
+                    c["made"] = m.into();
+                    body = c.to_string().into();
+                }
+                let range = q.lines().find_map(|l| l.strip_prefix("range: bytes=")).and_then(|r| r.trim().split_once('-'));
+                let status = if let Some((a, z)) = range {
+                    let z = z.parse::<usize>().unwrap().min(body.len() - 1);
+                    body = body[a.parse().unwrap()..=z].to_vec();
+                    "206 Partial Content"
+                } else {
+                    "200 OK"
+                };
+                let _ = write!(c, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = c.write_all(&body);
+            }
+        });
+        s
+    }
+    /// 一度見た所は通信なしで出る・見ていない所は失敗として返る・上げ直した束を古い目録で読まない
+    #[test]
+    fn a_place_seen_once_opens_without_the_network() {
+        let s = serve(format!("{}/../../v3/public/demo/map", env!("CARGO_MANIFEST_DIR")));
+        *s.made.lock().unwrap() = Some("2027-01-01T00:00:00Z");
+        let dir = std::env::temp_dir().join(format!("ortho-bundle-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let with = |alone| Bundle::open(&s.at, "vector", Some(&Keep::open(dir.to_str().unwrap(), 1 << 30, alone)));
+        let open = || with(false);
+        let asked = || s.asked.load(Ordering::SeqCst);
+        let (face, x, y) = lon_lat_to_xyf(139.767, 35.681);
+        let id = |order: u32| Id::of(order, face, (x * (1u64 << order) as f64) as u32, (y * (1u64 << order) as f64) as u32);
+
+        let b = open().unwrap();
+        let fine = *b.orders.last().unwrap();
+        let seen = b.tile(id(fine)).unwrap().expect("the demo town");
+        let n = asked();
+        // つながっている時：目録だけを確かめ、中身は控えから
+        assert_eq!(open().unwrap().tile(id(fine)).unwrap().as_ref(), Some(&seen));
+        assert_eq!(asked(), n + 1);
+        // 通信をしない設定
+        let b = with(true).unwrap();
+        assert_eq!(b.tile(id(fine)).unwrap().as_ref(), Some(&seen));
+        assert!(b.orders.iter().any(|&o| b.tile(id(o)).is_err()));
+        assert_eq!(asked(), n + 1);
+        // 通信なし
+        s.up.store(false, Ordering::SeqCst);
+        let b = open().unwrap();
+        assert_eq!(b.tile(id(fine)).unwrap().as_ref(), Some(&seen));
+        let other = b.orders.iter().rev().map(|&o| id(o)).find(|i| i.order != fine && b.src.old.lock().unwrap().is_some() && matches!(b.tile(*i), Err(_)));
+        let other = other.expect("a tile that was not kept");
+        // つながり直すと、目録が同じなら続きを取れる
+        s.up.store(true, Ordering::SeqCst);
+        b.src.old.lock().unwrap().as_mut().unwrap().next = Instant::now();
+        assert!(b.tile(other).is_ok() && b.src.old.lock().unwrap().is_none());
+        // 通信なしで開いた間に束が上げ直されたら、古い目録のまま新しい中身を読まない
+        s.up.store(false, Ordering::SeqCst);
+        let b = open().unwrap();
+        *s.made.lock().unwrap() = Some("2027-01-02T00:00:00Z");
+        s.up.store(true, Ordering::SeqCst);
+        b.src.old.lock().unwrap().as_mut().unwrap().next = Instant::now();
+        let other = b.orders.iter().map(|&o| id(o)).find_map(|i| b.tile(i).err());
+        assert!(other.is_some_and(|e| e.contains("newer version")));
+        assert!(open().unwrap().tile(id(fine)).unwrap().is_some());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

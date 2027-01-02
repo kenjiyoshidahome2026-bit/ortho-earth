@@ -17,7 +17,7 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
 
 /// 試作の画面：地球儀・測った値・出典。
 /// 起動の引数：-view 14/35.68/139.77/50/20（zoom/緯度/経度/傾き/方位）・-web YES（Web 版の ?bench=1 と同じ場面で測る）・-bench YES（決まった道を動かして測る）
-/// -lang ja（local＝土地の名前・none＝出さない）・-samples 1・-aniso 2・-lean NO・-roads 1・-budget 200（MB）・-far 0・-trim NO・-thin 0・-small 0・-most 500000・-ease NO・-fps 120・-signs NO で加減を変える
+/// -lang ja（local＝土地の名前・none＝出さない）・-samples 1・-aniso 2・-lean NO・-roads 1・-budget 200（MB）・-far 0・-trim NO・-thin 0・-small 0・-most 500000・-ease NO・-fps 120・-signs NO・-keep 0（見た所を端末に控えない）・-alone YES（控えだけで描く）で加減を変える
 final class Main: UIViewController {
 	private var globe: GlobeView!
 	private let words = Main.label(), credit = Main.label()
@@ -36,6 +36,8 @@ final class Main: UIViewController {
 		s.buildings = ["jtrial/world/buildings-far", "jtrial-parts/buildings-patch", "jtrial-parts/buildings"].map { r2 + $0 }
 		s.places = r2 + "jtrial/world/places"
 		s.words = r2 + "jtrial/world/places/words"
+		if has("keep") { s.keep = args.integer(forKey: "keep") }
+		s.alone = args.bool(forKey: "alone")
 		var t = GlobeTune()
 		t.signs = true
 		for (k, at) in [("samples", \GlobeTune.samples), ("aniso", \.aniso), ("roads", \.roads), ("most", \.most), ("fps", \.fps)] as [(String, WritableKeyPath<GlobeTune, Int>)] where has(k) { t[keyPath: at] = args.integer(forKey: k) }

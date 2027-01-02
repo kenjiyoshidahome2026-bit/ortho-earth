@@ -14,10 +14,17 @@ public struct GlobeSources {
 	public var map: String
 	public var patch, dem, world, coast, places, words: String?
 	public var buildings: [String] = []
+	/// 一度見た所を端末に控える上限（MB。0＝控えない）
+	public var keep = 300
+	/// 通信をせず、控えた物だけで描く
+	public var alone = false
 	public init(map: String) { self.map = map }
 	var list: String {
 		let one: [(String, String?)] = [("map", map), ("patch", patch), ("dem", dem), ("world", world), ("coast", coast), ("places", places), ("words", words)]
-		return (one + buildings.map { ("buildings", $0) }).compactMap { k, v in v.map { "\(k)=\($0)" } }.joined(separator: "\n")
+		// 控えは、端末が空きを作る時に消してよい所へ
+		let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("ortho-globe").path
+		let kept: [(String, String?)] = keep > 0 && dir != nil ? [("keep", dir), ("keep-mb", String(keep)), ("alone", alone ? "1" : nil)] : []
+		return (one + buildings.map { ("buildings", $0) } + kept).compactMap { k, v in v.map { "\(k)=\($0)" } }.joined(separator: "\n")
 	}
 }
 /// 絵の質と速さの加減。意味と初めの値は Android の Tune と同じ

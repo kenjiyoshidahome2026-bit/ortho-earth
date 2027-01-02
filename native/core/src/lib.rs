@@ -8,6 +8,7 @@ pub mod glide;
 pub mod ground;
 pub mod host;
 pub mod hpxd;
+pub mod keep;
 pub mod labels;
 pub mod lines;
 pub mod math;
@@ -69,6 +70,7 @@ pub struct Globe {
     dpr: f64,
     pub attribution: Vec<String>,
     pub problems: Vec<String>,
+    keep: Option<Arc<keep::Keep>>,
     /// 指で動かしている間は、注視点の高さを変えない
     held: bool,
     /// 前のコマで持っていた地面と建物の量（増減したら、地名の隠れ方を調べ直す）
@@ -121,12 +123,12 @@ impl Globe {
     /// names＝地名を見せる言語と、字を絵にする端末の機能（無ければ字を出さない）・arrived＝タイルが届いた＝もう 1 コマ描いてほしい時に、別の糸から呼ぶ
     pub fn new(gpu: Gpu, sources: &Sources, view: View, o: Options, names: Option<(String, Box<dyn Ink>)>, arrived: Arc<dyn Fn() + Send + Sync>) -> bundle::Res<Globe> {
         let data = Data::open(sources)?;
-        let (attribution, problems) = (data.attribution.clone(), data.problems.clone());
+        let (attribution, problems, keep) = (data.attribution.clone(), data.problems.clone(), data.keep.clone());
         let data = Arc::new(data);
         let towns = if o.small > 0.0 { Towns::new(data.clone(), gpu.loader(), o.most, arrived.clone()) } else { None };
         let labels = names.and_then(|(lang, ink)| Labels::new(data.clone(), lang, ink, o.dpr, o.signs, arrived.clone()));
         let tiles = Tiles::new(data, gpu.loader(), o.dpr, o.workers, o.budget, o.far, o.bake, arrived);
-        Ok(Globe { camera: Camera::new(view), gpu, tiles, towns, labels, small: o.small, dpr: o.dpr, attribution, problems, held: false, held_bytes: (0, 0), glide: Default::default(), ease: false, hot: false, staying: true, last: None, pace: Pace::default(), spent: [0.0; 4] })
+        Ok(Globe { camera: Camera::new(view), gpu, tiles, towns, labels, small: o.small, dpr: o.dpr, attribution, problems, keep, held: false, held_bytes: (0, 0), glide: Default::default(), ease: false, hot: false, staying: true, last: None, pace: Pace::default(), spent: [0.0; 4] })
     }
     /// この眺めにする
     pub fn look(&mut self, view: View) {
@@ -234,6 +236,10 @@ impl Globe {
     /// 地名が全部そろったか
     pub fn named(&self) -> bool {
         self.labels.as_ref().is_none_or(|l| l.ready())
+    }
+    /// 端末に控えた分（バイト）
+    pub fn kept(&self) -> u64 {
+        self.keep.as_ref().map_or(0, |k| k.size())
     }
     pub fn stats(&self) -> &Stats {
         &self.tiles.stats

@@ -1,7 +1,7 @@
 //! 端末の画面に出す所：GPU を開き、画面の面を持ち、コマを出す。Android（android/rust）と iPhone（ios/rust）の橋で共通。
 //! 描くのも呼ぶのも、いつも同じ 1 本の糸。
 use crate::labels::Ink;
-use crate::{Globe, Options, camera::View, data::Sources, gpu, math};
+use crate::{Globe, Options, camera::View, data::{Kept, Sources}, gpu, math};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -155,15 +155,16 @@ impl<W: Window> Host<W> {
         let alt = math::to_lon_lat(self.globe.camera.eye().pos).2;
         let (t, n) = (self.globe.town_stats(), self.globe.label_stats());
         format!(
-            "lon={:.5} lat={:.5} zoom={:.2} pitch={:.0} bearing={:.0} alt={alt:.0} cpu={:.2} gpu={:.2} drawn={} missing={} loading={} held={} mb={:.0} failed={} draws={} segments={} towns={} wait={} tris={} town_mb={:.0} small={:.1} light={} names={} streets={} ink={} names_wait={} names_held={} names_ms={:.2} land_ms={:.2} pick_ms={:.2} label_ms={:.2} draw_ms={:.2} street_ms={:.2} lines={} spots={} tries={} wait_ms={:.2} show_ms={:.2}",
-            v.lon, v.lat, v.zoom, v.pitch, v.bearing, self.cpu, self.globe.gpu.gpu_ms(), s.drawn, s.missing, s.loading, s.held, s.bytes as f64 / 1048576.0, s.failed, self.globe.gpu.load.0, self.globe.gpu.load.1, t.drawn, t.missing, t.triangles, t.bytes as f64 / 1048576.0, t.small, self.globe.gpu.light as u8, n.drawn, n.streets, n.waiting, n.missing, n.held, n.ms, self.globe.spent[0], self.globe.spent[1], self.globe.spent[2], self.globe.spent[3], n.street_ms, n.work[0], n.work[1], n.work[2], self.wait, self.show
+            "lon={:.5} lat={:.5} zoom={:.2} pitch={:.0} bearing={:.0} alt={alt:.0} cpu={:.2} gpu={:.2} drawn={} missing={} loading={} held={} mb={:.0} failed={} draws={} segments={} towns={} wait={} tris={} town_mb={:.0} small={:.1} light={} names={} streets={} ink={} names_wait={} names_held={} names_ms={:.2} land_ms={:.2} pick_ms={:.2} label_ms={:.2} draw_ms={:.2} street_ms={:.2} lines={} spots={} tries={} wait_ms={:.2} show_ms={:.2} kept_mb={:.0}",
+            v.lon, v.lat, v.zoom, v.pitch, v.bearing, self.cpu, self.globe.gpu.gpu_ms(), s.drawn, s.missing, s.loading, s.held, s.bytes as f64 / 1048576.0, s.failed, self.globe.gpu.load.0, self.globe.gpu.load.1, t.drawn, t.missing, t.triangles, t.bytes as f64 / 1048576.0, t.small, self.globe.gpu.light as u8, n.drawn, n.streets, n.waiting, n.missing, n.held, n.ms, self.globe.spent[0], self.globe.spent[1], self.globe.spent[2], self.globe.spent[3], n.street_ms, n.work[0], n.work[1], n.work[2], self.wait, self.show, self.globe.kept() as f64 / 1048576.0
         )
     }
 }
 /// 改行で区切った「名前=場所」から、束の在りかを読む
 pub fn sources(list: &str) -> Result<Sources, String> {
     let find = |k: &str| list.lines().find_map(|l| l.split_once('=').filter(|p| p.0 == k)).map(|p| p.1.to_string());
-    Ok(Sources { map: find("map").ok_or("no map bundle")?, patch: find("patch"), dem: find("dem"), world: find("world"), coast: find("coast"), buildings: list.lines().filter_map(|l| l.strip_prefix("buildings=")).map(String::from).collect(), places: find("places"), words: find("words") })
+    let keep = find("keep").map(|dir| Kept { dir, most: find("keep-mb").and_then(|n| n.parse().ok()).unwrap_or(300u64) << 20, alone: find("alone").is_some() });
+    Ok(Sources { map: find("map").ok_or("no map bundle")?, patch: find("patch"), dem: find("dem"), world: find("world"), coast: find("coast"), buildings: list.lines().filter_map(|l| l.strip_prefix("buildings=")).map(String::from).collect(), places: find("places"), words: find("words"), keep })
 }
 /// 道の描き方の番号（アプリから渡す物）
 pub fn roads(n: i32) -> gpu::Roads {
