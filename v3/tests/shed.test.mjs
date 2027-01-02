@@ -103,4 +103,6 @@ test("50 m² 以上で高さの無い棟は、100 m 以内の似た広さの建�
 		BUILDINGS.defaultHeight,
 	); // 物置は手本にしない
 	assert.equal(await around([x, box(280, [ring(280, 0, 40, 40)], { height: 30 })], [house(330, 6), house(340, 6), house(350, 6)]), 6); // 広さの近い棟が先
+	const hall = box(300, [ring(300, 0, 20, 20)], { name: "x" });
+	assert.equal(await around([hall], [house(270, 4), house(330, 4), house(350, 4)]), BUILDINGS.defaultHeight); // 広い棟は、小さな家には合わせない
 });

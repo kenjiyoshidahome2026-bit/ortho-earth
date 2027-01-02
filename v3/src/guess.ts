@@ -12,6 +12,8 @@ const REACH = 100,
 	LIKE = 5,
 	ANY = 10,
 	FEW = 3; // 手本がこれより少なければ決めない（小屋 1 棟に合わせて、広い棟がつぶれる）
+/** これ以上の広さ（m²）の棟は、広さの近い手本だけに合わせる（工場や駅を、隣の小さな家に合わせない） */
+const LARGE = 300;
 /** これより狭い棟（m²）は物置や車庫なので、手本にしない */
 const LEAST = 50;
 
@@ -61,7 +63,7 @@ export function neighbours(all: Known[]): (x: number, y: number, area: number) =
 		near.sort((p, q) => p.far - q.far);
 		// 広さの近い棟（半分〜2 倍）を先に見る。足りなければ、近い順に広さを問わず
 		const like = near.filter(({ k }) => k.area > area / 2 && k.area < area * 2).slice(0, LIKE),
-			use = like.length >= FEW ? like : near.slice(0, ANY);
+			use = like.length >= FEW || area >= LARGE ? like : near.slice(0, ANY);
 		return use.length >= FEW ? median(use.map(({ k }) => k.high)) : 0;
 	};
 }
