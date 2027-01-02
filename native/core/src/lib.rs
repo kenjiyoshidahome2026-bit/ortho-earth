@@ -71,6 +71,8 @@ pub struct Globe {
     pub problems: Vec<String>,
     /// 指で動かしている間は、注視点の高さを変えない
     held: bool,
+    /// 前のコマで持っていた地面と建物の量（増減したら、地名の隠れ方を調べ直す）
+    held_bytes: (u64, u64),
     glide: glide::Glide,
     /// 重い時、動いている間だけ縁のなめらかさを切る
     pub ease: bool,
@@ -124,7 +126,7 @@ impl Globe {
         let towns = if o.small > 0.0 { Towns::new(data.clone(), gpu.loader(), o.most, arrived.clone()) } else { None };
         let labels = names.and_then(|(lang, ink)| Labels::new(data.clone(), lang, ink, o.dpr, o.signs, arrived.clone()));
         let tiles = Tiles::new(data, gpu.loader(), o.dpr, o.workers, o.budget, o.far, o.bake, arrived);
-        Ok(Globe { camera: Camera::new(view), gpu, tiles, towns, labels, small: o.small, dpr: o.dpr, attribution, problems, held: false, glide: Default::default(), ease: false, hot: false, staying: true, last: None, pace: Pace::default(), spent: [0.0; 4] })
+        Ok(Globe { camera: Camera::new(view), gpu, tiles, towns, labels, small: o.small, dpr: o.dpr, attribution, problems, held: false, held_bytes: (0, 0), glide: Default::default(), ease: false, hot: false, staying: true, last: None, pace: Pace::default(), spent: [0.0; 4] })
     }
     /// この眺めにする
     pub fn look(&mut self, view: View) {
@@ -162,6 +164,10 @@ impl Globe {
         let until = std::time::Instant::now() + tiles::LAND;
         let more = self.tiles.land(&mut self.gpu, until) | self.towns.as_mut().is_some_and(|t| t.land(until)) | self.labels.as_mut().is_some_and(|l| l.land(&mut self.gpu, until));
         let landed = lap();
+        let held = (self.tiles.stats.bytes, self.towns.as_ref().map_or(0, |t| t.stats.bytes));
+        if std::mem::replace(&mut self.held_bytes, held) != held && let Some(l) = &mut self.labels {
+            l.stir();
+        }
         (self.camera.w, self.camera.h) = (size.0 as f64 / self.dpr, size.1 as f64 / self.dpr);
         if let Some((dx, dy)) = self.glide.step(std::time::Instant::now()) {
             self.camera.slide(dx, dy);

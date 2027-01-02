@@ -47,6 +47,10 @@ const TWIN: f64 = 160.0;
 /// 山に隠れているかを調べる傾き（度）と、調べ直すコマの間
 const TILTED: f64 = 12.0;
 pub const AGAIN: u64 = 10;
+/// 視点が止まった後、隠れ方を調べ直し続けるコマ数
+const SETTLE: u64 = AGAIN * 6;
+/// 止まってからこれだけ描いても落ち着かなければ、待つ物が無い限り描くのをやめる（電池と熱のための最後の守り）
+const ENOUGH: u64 = 600;
 /// 動いている間、置けなかった名前をまた試すまでのコマの数（止まれば、すぐ全部を試す）
 pub const REST: u64 = 12;
 /// 足元の周りの、隠す物に数えない広さ（m）：地名は棟の中に在る事が多い
@@ -117,6 +121,11 @@ impl Look {
     }
     pub fn pending(&self) -> bool {
         self.at == 0
+    }
+    /// このコマで調べるか。quiet＝視点が止まってからのコマ数。止まってしばらくしたら、答えのある物は調べ直さない
+    /// ＝名前が多い時、前の方だけが何度も調べ直され、後ろの方が待ったまま、いつまでも描き続けるのを防ぐ
+    fn due(&self, f: u64, quiet: u64) -> bool {
+        self.pending() || (f >= self.at + AGAIN && quiet <= SETTLE)
     }
     /// 調べた結果を受け取る。答えは、違う結果が続いた時だけ変える＝棟の間を通る名前が点滅しない（隠すのは 3 回、また出すのは 6 回）
     fn heard(self, hidden: bool, at: u64) -> Look {
@@ -583,7 +592,7 @@ impl Labels {
         let low = A * (1.0 - F) - 3e4;
         let d = len(eye.pos);
         let horizon = (d * d - low * low).max(0.0).sqrt();
-        let moving = self.eye != eye.pos || self.fwd != eye.fwd;
+        let moving = len(sub(self.eye, eye.pos)) > 1e-7 * eye.dist || len(sub(self.fwd, eye.fwd)) > 1e-7; // 計算の端数は動きと見ない
         let mut list: Vec<(f64, f64, u32, f64, f64)> = vec![];
         let mut was;
         for &n in &near {
@@ -614,9 +623,10 @@ impl Labels {
         list.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(b.1.total_cmp(&a.1)).then(a.2.cmp(&b.2)));
         let mut said: HashMap<String, Vec<(f64, f64)>> = HashMap::new();
         let tilted = view.pitch >= TILTED;
+        let quiet = if moving { 0 } else { self.quiet };
         let left = std::cell::Cell::new(LOOKS);
         let behind = |p: &[V3], foot: f64, old: Look| {
-            if (old.at > 0 && f < old.at + AGAIN) || left.get() <= 0 {
+            if !old.due(f, quiet) || left.get() <= 0 {
                 return old;
             }
             left.set(left.get() - p.len() as i32);
@@ -720,7 +730,7 @@ impl Labels {
         // 止まった後も、隠れ方を調べ直すまで描く
         self.quiet = if !scene.moving { self.quiet + 1 } else { 0 };
         (self.eye, self.fwd) = (eye.pos, eye.fwd);
-        fading |= tilted && self.quiet <= AGAIN * 6;
+        fading |= tilted && self.quiet <= SETTLE;
         fading |= self.quiet == 0; // 止まったら、もう 1 コマで全部を試す
         self.stats.streets = streets;
         self.stats.street_ms = before.elapsed().as_secs_f64() * 1e3;
@@ -737,7 +747,11 @@ impl Labels {
         if !idle {
             self.shared.1.notify_all();
         }
-        (out, fading)
+        (out, fading && (self.quiet < ENOUGH || self.stats.waiting > 0 || self.stats.missing > 0))
+    }
+    /// 地面か建物が届いた＝隠れ方が変わるので、調べ直す
+    pub fn stir(&mut self) {
+        self.quiet = self.quiet.min(1);
     }
     /// 全部そろったか（絵を撮る時）
     pub fn ready(&self) -> bool {
@@ -783,6 +797,28 @@ fn behind(eye: &Eye, p: V3, foot: f64, height: &impl Fn(f64, f64) -> f64, top: &
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 調べる名前が 1 巡の枠より多くても、止まっていれば全部に答えが出て、描くのをやめられる
+    #[test]
+    fn a_crowd_of_names_settles() {
+        let mut looks = vec![Look::default(); 150]; // 3 点ずつ＝15 コマぶん
+        let mut calm = None;
+        for f in 1..400u64 {
+            let mut left = LOOKS;
+            let mut wait = false;
+            for (i, l) in looks.iter_mut().enumerate() {
+                if l.due(f, f) && left > 0 {
+                    left -= 3;
+                    *l = l.heard(i % 3 == 0, f);
+                }
+                wait |= l.pending();
+            }
+            if !wait && f > SETTLE {
+                calm = Some(f);
+                break;
+            }
+        }
+        assert!(calm.is_some_and(|f| f < SETTLE * 3), "{calm:?}");
+    }
     /// 棟を調べる点は、目へのまっすぐな線の上に在る（高さも）
     #[test]
     fn the_short_way_to_the_eye_is_straight() {
