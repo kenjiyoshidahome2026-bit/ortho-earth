@@ -6,6 +6,7 @@ use crate::labels::Inked;
 use crate::lines::Segment;
 use crate::math::*;
 use crate::style::{Rgb, style};
+use crate::sun::{Light, Reach};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use wgpu::util::DeviceExt;
@@ -34,6 +35,7 @@ pub struct Skin {
 pub struct Item<'a> {
     pub mesh: &'a Mesh,
     pub center: V3,
+    pub r: f64,
     /// 1〜255。大きい順に並べる。大きい物が覆った画素には、小さい物（下敷きの粗い祖先）を描かない
     pub rank: u32,
     /// 画面に出る zoom の幅（道の種類を選ぶ）
@@ -189,6 +191,15 @@ pub struct Gpu {
     targets: [Option<Targets>; 2],
     copies: Vec<Copies>,
     clock: Option<Clock>,
+    sun_layout: BindGroupLayout,
+    linear: Sampler,
+    compare: Sampler,
+    sunny: Arc<std::sync::OnceLock<Sunny>>,
+    /// 太陽光の描き方を作る仕事。1 度だけ
+    dawn: Option<Box<dyn FnOnce() -> Sunny + Send>>,
+    shade: Option<Shade>,
+    /// 今のコマの太陽光。None＝全体を一様に
+    light_now: Option<Light>,
 }
 /// 字の版の 1 升。帯が使い回されると古くなる
 #[derive(Clone, Copy, Debug)]
@@ -395,6 +406,39 @@ const EARLY: [[&str; 2]; 5] = [
 const LAID: &str = "\n// laid\n";
 /// 衛星の絵を見せるシェーダーの印
 const SEEN: &str = "\n// satellite\n";
+/// 太陽光のシェーダーの印・描いてある色に掛ける印
+const SUNNY: &str = "\n// sunny\n";
+const MULTIPLY: &str = "\n// multiply\n";
+/// 影の絵を描き直す間隔（建物が届いた・伸びている間）と、範囲の余り（倍）。広いほど、動かしても描き直しが減り、縁は粗くなる
+pub const CAST: std::time::Duration = std::time::Duration::from_millis(250);
+const SPARE: f64 = 1.4;
+/// 太陽光の時の描き方。使うと決まってから、別の糸で作る＝使わないアプリの始まりを遅くしない
+struct Sunny {
+    ground: [RenderPipeline; 2],
+    road: [RenderPipeline; 2],
+    town: [RenderPipeline; 2],
+    sky: [RenderPipeline; 2],
+    /// 地面と道の上に、影を 1 度だけ掛ける
+    shadow: [RenderPipeline; 2],
+    /// 影の絵を描く
+    cast: RenderPipeline,
+    /// 引いた地球の街の灯（正距円筒）
+    lamps: TextureView,
+    /// 影の絵を描く時の数（影の絵そのものは読まない）
+    group: BindGroup,
+}
+/// 影の絵
+struct Shade {
+    /// 手前と遠く
+    views: [TextureView; 2],
+    /// 太陽光の描き方が読む物の組
+    group: BindGroup,
+    range: Option<Reach>,
+    /// 描いてある [範囲, 中身の印, 描いた時]
+    drawn: [Option<(crate::sun::Patch, u64, std::time::Instant)>; 2],
+}
+/// 影の絵に描く棟
+pub type Cast<'a> = (usize, Vec<(Lot, &'a TownMesh)>);
 fn lean(code: &str) -> String {
     let code = OFF.iter().fold(code.to_string(), |c, o| c.replace(o, "0.0"));
     EARLY.iter().fold(code, |c, [a, b]| c.replace(a, b))
@@ -404,6 +448,80 @@ pub const BLOCKS: MemoryHints = MemoryHints::Manual { suballocated_device_memory
 /// この芯が使いたい機能のうち、端末に在る物
 pub fn features(a: &Adapter) -> Features {
     a.features() & (Features::DEPTH32FLOAT_STENCIL8 | Features::TIMESTAMP_QUERY)
+}
+/// 描き方（パイプライン）を作る物。太陽光の分は、使う時に別の糸で作る
+#[derive(Clone)]
+struct Maker {
+    device: Device,
+    format: TextureFormat,
+    depth_format: TextureFormat,
+    samples: u32,
+    lean: bool,
+}
+impl Maker {
+    fn pipe(&self, code: &str, layouts: &[Option<&BindGroupLayout>], buffers: &[Option<VertexBufferLayout>], solid: bool, line: Option<PrimitiveTopology>, mark: Option<CompareFunction>) -> [RenderPipeline; 2] {
+        let mut code = code.to_string();
+        if self.lean {
+            if code.contains(LAID) {
+                code = code.replace("F.veil.z", "1.0");
+            }
+            if code.contains(SEEN) {
+                code = code.replace("F.grow.w", "F.grow.a"); // 同じ値の別の呼び名＝lean に消されない
+            }
+            if code.contains(SUNNY) {
+                code = code.replace("F.light.w", "1.0").replace("F.more.w", "F.more.a");
+            }
+            code = lean(&code);
+        }
+        let module = self.device.create_shader_module(ShaderModuleDescriptor { label: None, source: ShaderSource::Wgsl(code.as_str().into()) });
+        let layout = self.device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: layouts, immediate_size: 0 });
+        let face = match (solid, line) {
+            _ if mark.is_some() => StencilFaceState::IGNORE, // 現在地と跡はタイルをまたぐ
+            // 何かに隠れた画素にも印を付ける＝そこへ下敷きが出ない
+            (true, Some(_)) => StencilFaceState::IGNORE, // 建物
+            (true, _) => StencilFaceState { compare: CompareFunction::GreaterEqual, pass_op: StencilOperation::Replace, depth_fail_op: StencilOperation::Replace, fail_op: StencilOperation::Keep },
+            (_, Some(_)) => StencilFaceState { compare: CompareFunction::Equal, ..StencilFaceState::IGNORE },
+            _ => StencilFaceState::IGNORE,
+        };
+        let over = BlendComponent { src_factor: BlendFactor::SrcAlpha, dst_factor: BlendFactor::OneMinusSrcAlpha, operation: BlendOperation::Add };
+        let blend = if code.contains(MULTIPLY) {
+            let keep = BlendComponent { src_factor: BlendFactor::Zero, dst_factor: BlendFactor::One, operation: BlendOperation::Add };
+            Some(BlendState { color: BlendComponent { src_factor: BlendFactor::Dst, dst_factor: BlendFactor::Zero, operation: BlendOperation::Add }, alpha: keep })
+        } else {
+            line.filter(|_| !solid).map(|_| BlendState { color: over, alpha: BlendComponent { src_factor: BlendFactor::One, ..over } })
+        };
+        // [ふだん, 動いている間の軽い方]
+        [self.samples, 1].map(|samples| self.device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: None,
+            layout: Some(&layout),
+            vertex: VertexState { module: &module, entry_point: None, compilation_options: Default::default(), buffers },
+            primitive: PrimitiveState {
+                topology: line.unwrap_or(PrimitiveTopology::TriangleList),
+                cull_mode: (solid && line.is_none()).then_some(Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(DepthStencilState {
+                format: self.depth_format,
+                depth_write_enabled: Some(solid),
+                depth_compare: Some(mark.unwrap_or(if solid { CompareFunction::Greater } else { CompareFunction::GreaterEqual })),
+                stencil: StencilState { front: face, back: face, read_mask: 255, write_mask: 255 },
+                bias: Default::default(),
+            }),
+            multisample: MultisampleState { count: samples, ..Default::default() },
+            fragment: Some(FragmentState {
+                module: &module,
+                entry_point: None,
+                compilation_options: Default::default(),
+                targets: &[Some(ColorTargetState {
+                    format: self.format,
+                    blend,
+                    write_mask: ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        }))
+    }
 }
 impl Gpu {
     /// format＝描く先の形（sRGB への変換が付かない物）
@@ -427,6 +545,8 @@ impl Gpu {
         };
         let (fs, both) = (ShaderStages::FRAGMENT, ShaderStages::VERTEX_FRAGMENT);
         let frame_layout = layout(&[(both, uniform(false, 592)), (fs, smooth), (fs, picture), (fs, picture)]);
+        let depths = BindingType::Texture { sample_type: TextureSampleType::Depth, view_dimension: TextureViewDimension::D2Array, multisampled: false };
+        let sun_layout = layout(&[(both, uniform(false, 592)), (fs, smooth), (fs, picture), (fs, picture), (fs, depths), (fs, BindingType::Sampler(SamplerBindingType::Comparison))]);
         let pic_layout = layout(&[(fs, picture), (fs, smooth), (fs, picture), (fs, picture), (fs, picture)]);
         let kind_layout = layout(&[(both, uniform(true, 32))]);
         let line_layout = layout(&[(ShaderStages::VERTEX, BindingType::Buffer { ty: BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: BufferSize::new(40) })]);
@@ -438,62 +558,11 @@ impl Gpu {
         let segment = [attr(0, 0, Float32x3), attr(1, 12, Float32x3), attr(2, 24, Float32x4)];
         let shift = [attr(3, 0, Float32x4), attr(4, 16, Float32x3)];
         let buffer = |array_stride, step_mode, attributes| Some(VertexBufferLayout { array_stride, step_mode, attributes });
-        let pipe = |code: &str, layouts: &[Option<&BindGroupLayout>], buffers: &[Option<VertexBufferLayout>], solid: bool, line: Option<PrimitiveTopology>, mark: Option<CompareFunction>| {
-            let mut code = code.to_string();
-            if tune.lean {
-                if code.contains(LAID) {
-                    code = code.replace("F.veil.z", "1.0");
-                }
-                if code.contains(SEEN) {
-                    code = code.replace("F.grow.w", "F.grow.a"); // 同じ値の別の呼び名＝lean に消されない
-                }
-                code = lean(&code);
-            }
-            let module = device.create_shader_module(ShaderModuleDescriptor { label: None, source: ShaderSource::Wgsl(code.into()) });
-            let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: layouts, immediate_size: 0 });
-            let face = match (solid, line) {
-                _ if mark.is_some() => StencilFaceState::IGNORE, // 現在地と跡はタイルをまたぐ
-                // 何かに隠れた画素にも印を付ける＝そこへ下敷きが出ない
-                (true, Some(_)) => StencilFaceState::IGNORE, // 建物
-                (true, _) => StencilFaceState { compare: CompareFunction::GreaterEqual, pass_op: StencilOperation::Replace, depth_fail_op: StencilOperation::Replace, fail_op: StencilOperation::Keep },
-                (_, Some(_)) => StencilFaceState { compare: CompareFunction::Equal, ..StencilFaceState::IGNORE },
-                _ => StencilFaceState::IGNORE,
-            };
-            let over = BlendComponent { src_factor: BlendFactor::SrcAlpha, dst_factor: BlendFactor::OneMinusSrcAlpha, operation: BlendOperation::Add };
-            // [ふだん, 動いている間の軽い方]
-            [samples, 1].map(|samples| device.create_render_pipeline(&RenderPipelineDescriptor {
-                label: None,
-                layout: Some(&layout),
-                vertex: VertexState { module: &module, entry_point: None, compilation_options: Default::default(), buffers },
-                primitive: PrimitiveState {
-                    topology: line.unwrap_or(PrimitiveTopology::TriangleList),
-                    cull_mode: (solid && line.is_none()).then_some(Face::Back),
-                    ..Default::default()
-                },
-                depth_stencil: Some(DepthStencilState {
-                    format: depth_format,
-                    depth_write_enabled: Some(solid),
-                    depth_compare: Some(mark.unwrap_or(if solid { CompareFunction::Greater } else { CompareFunction::GreaterEqual })),
-                    stencil: StencilState { front: face, back: face, read_mask: 255, write_mask: 255 },
-                    bias: Default::default(),
-                }),
-                multisample: MultisampleState { count: samples, ..Default::default() },
-                fragment: Some(FragmentState {
-                    module: &module,
-                    entry_point: None,
-                    compilation_options: Default::default(),
-                    targets: &[Some(ColorTargetState {
-                        format,
-                        blend: line.filter(|_| !solid).map(|_| BlendState { color: over, alpha: BlendComponent { src_factor: BlendFactor::One, ..over } }),
-                        write_mask: ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            }))
-        };
+        let maker = Maker { device: device.clone(), format, depth_format, samples, lean: tune.lean };
+        let pipe = |code: &str, layouts: &[Option<&BindGroupLayout>], buffers: &[Option<VertexBufferLayout>], solid: bool, line: Option<PrimitiveTopology>, mark: Option<CompareFunction>| maker.pipe(code, layouts, buffers, solid, line, mark);
         use VertexStepMode::{Instance, Vertex as Each};
         let code = include_str!("../shaders/ground.wgsl").replace("F.over.w > 0.0 && ink.a", if tune.thin < 0.0 { "false && ink.a" } else { "F.over.w > 0.0 && ink.a" });
+        let sunny_ground = code.clone() + LAID + SEEN + SUNNY;
         let ground = [code.clone(), code.clone() + LAID, code + LAID + SEEN].map(|code| pipe(
             &code,
             &[Some(&frame_layout), Some(&pic_layout)],
@@ -511,6 +580,8 @@ impl Gpu {
         }
         code = code.replace("let hw = ", "var hw = ").replace("let pad = ", "var pad = ").replace("let tip = ", "var tip = ");
         code = TAPER.iter().fold(code, |c, [a, b]| c.replace(a, b));
+        let plain_road = code.clone();
+        let sunny_road = (tune.roads != Roads::Copies).then(|| pulled(&code) + SEEN + SUNNY);
         let road = [code.clone(), code + SEEN].map(|code| if tune.roads != Roads::Copies {
             let mut code = pulled(&code);
             if let Some([a, b]) = probe(tune.roads) {
@@ -527,7 +598,7 @@ impl Gpu {
         let lot = vertex_attr_array![2 => Float32x4, 3 => Float32x4];
         let rule_layout = layout(&[(ShaderStages::VERTEX, uniform(false, 32))]);
         let town = pipe(
-            concat!(include_str!("../shaders/common.wgsl"), include_str!("buildings.wgsl")),
+            concat!(include_str!("../shaders/common.wgsl"), include_str!("buildings.wgsl"), include_str!("buildings-plain.wgsl")),
             &[Some(&frame_layout), Some(&rule_layout)],
             &[buffer(size_of::<Corner>() as u64, Each, &corner), buffer(32, Instance, &lot)],
             true,
@@ -544,6 +615,66 @@ impl Gpu {
             let code = concat!(include_str!("../shaders/common.wgsl"), include_str!("here.wgsl")).replace("return shown(v);", how);
             pipe(&code, &[Some(&frame_layout)], &[buffer(size_of::<Corner2>() as u64, Each, &mark)], false, Some(PrimitiveTopology::TriangleList), Some(when))
         });
+
+        let compare = device.create_sampler(&SamplerDescriptor { compare: Some(CompareFunction::LessEqual), mag_filter: FilterMode::Linear, min_filter: FilterMode::Linear, ..Default::default() });
+        let frame = device.create_buffer(&BufferDescriptor { label: None, size: 592, usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST, mapped_at_creation: false });
+        let dawn: Box<dyn FnOnce() -> Sunny + Send> = {
+            let (maker, queue, sun, pic, kind, line, rule, frame) = (maker.clone(), queue.clone(), sun_layout.clone(), pic_layout.clone(), kind_layout.clone(), line_layout.clone(), rule_layout.clone(), frame.clone());
+            Box::new(move || {
+                let attr = |shader_location, offset, format| VertexAttribute { shader_location, offset, format };
+                let grid = [attr(0, 0, Float32x3), attr(1, 12, Unorm16x2), attr(3, 16, Float32)];
+                let (place, shift) = ([attr(2, 0, Float32x4)], [attr(3, 0, Float32x4), attr(4, 16, Float32x3)]);
+                let segment = [attr(0, 0, Float32x3), attr(1, 12, Float32x3), attr(2, 24, Float32x4)];
+                let buffer = |array_stride, step_mode, attributes| Some(VertexBufferLayout { array_stride, step_mode, attributes });
+                let tiles = [buffer(size_of::<Vertex>() as u64, Each, &grid), buffer(32, Instance, &place)];
+                let towns = [buffer(size_of::<Corner>() as u64, Each, &corner), buffer(32, Instance, &lot)];
+                let list = Some(PrimitiveTopology::TriangleList);
+                let common = include_str!("../shaders/common.wgsl");
+                let lit = include_str!("../shaders/lit.wgsl");
+                let town = [common, lit, include_str!("buildings.wgsl"), include_str!("buildings-sun.wgsl"), include_str!("../shaders/windows.wgsl"), SUNNY].concat();
+                let road = match &sunny_road {
+                    Some(c) => maker.pipe(c, &[Some(&sun), Some(&kind), Some(&line)], &[None, buffer(0, Instance, &shift)], false, list, None),
+                    None => maker.pipe(&(plain_road + SEEN + SUNNY), &[Some(&sun), Some(&kind)], &[buffer(size_of::<Segment>() as u64, Instance, &segment), buffer(0, Instance, &shift)], false, Some(PrimitiveTopology::TriangleStrip), None),
+                };
+                let d = &maker.device;
+                let lamps = crate::data::picture(include_bytes!("../shaders/lamps.webp")).map_or_else(
+                    |e| {
+                        log::warn!("the city lights: {e}");
+                        d.create_texture(&flat(1, 1, TextureFormat::Rgba8Unorm))
+                    },
+                    |p| {
+                        let size = Extent3d { width: p.width(), height: p.height(), depth_or_array_layers: 1 };
+                        d.create_texture_with_data(&queue, &TextureDescriptor { size, ..flat(1, 1, TextureFormat::Rgba8Unorm) }, Default::default(), p.data())
+                    },
+                );
+                let alone = d.create_bind_group_layout(&BindGroupLayoutDescriptor { label: None, entries: &[BindGroupLayoutEntry { binding: 0, visibility: ShaderStages::VERTEX, ty: BindingType::Buffer { ty: BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None }] });
+                let cast = {
+                    let module = d.create_shader_module(ShaderModuleDescriptor { label: None, source: ShaderSource::Wgsl([common, include_str!("buildings.wgsl"), include_str!("buildings-cast.wgsl")].concat().into()) });
+                    let layout = d.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&alone), Some(&rule), Some(&kind)], immediate_size: 0 });
+                    d.create_render_pipeline(&RenderPipelineDescriptor {
+                        label: None,
+                        layout: Some(&layout),
+                        vertex: VertexState { module: &module, entry_point: None, compilation_options: Default::default(), buffers: &towns },
+                        primitive: Default::default(),
+                        depth_stencil: Some(DepthStencilState { format: TextureFormat::Depth32Float, depth_write_enabled: Some(true), depth_compare: Some(CompareFunction::Less), stencil: Default::default(), bias: Default::default() }),
+                        multisample: Default::default(),
+                        fragment: None,
+                        multiview_mask: None,
+                        cache: None,
+                    })
+                };
+                Sunny {
+                    ground: maker.pipe(&sunny_ground, &[Some(&sun), Some(&pic)], &tiles, true, None, None),
+                    road,
+                    town: maker.pipe(&town, &[Some(&sun), Some(&rule)], &towns, true, list, None),
+                    sky: maker.pipe(&(include_str!("../shaders/sky.wgsl").to_string() + SUNNY), &[Some(&sun)], &[], false, None, None),
+                    shadow: maker.pipe(&[common, lit, include_str!("../shaders/shadow.wgsl"), SUNNY, MULTIPLY].concat(), &[Some(&sun)], &tiles, false, list, None),
+                    cast,
+                    lamps: lamps.create_view(&Default::default()),
+                    group: bind(d, &alone, &[frame.as_entire_binding()]),
+                }
+            })
+        };
 
         let sheet_layout = layout(&[(fs, picture), (fs, smooth)]);
         let label = {
@@ -590,7 +721,6 @@ impl Gpu {
             let group = bind(&device, &sheet_layout, &[BindingResource::TextureView(&texture.create_view(&Default::default())), BindingResource::Sampler(&sampler)]);
             Sheet { texture, group, bands: Default::default(), at: 0, clock: 0, stamps: stamps(&device, 256) }
         };
-        let frame = device.create_buffer(&BufferDescriptor { label: None, size: 592, usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST, mapped_at_creation: false });
         let view = BindingResource::TextureView;
         let frame_group = bind(&device, &frame_layout, &[frame.as_entire_binding(), BindingResource::Sampler(&linear), view(&blank), view(&blank)]);
         let kinds: Vec<u8> = (0..style().roads.len() as u32 * 2)
@@ -621,7 +751,90 @@ impl Gpu {
                 period: queue.get_timestamp_period(),
             }
         });
-        Gpu { device, queue, samples, light: false, roads: tune.roads, thin: tune.thin.abs() as f64, line_layout, quads, load: (0, 0), depth_format, frame, frame_group, kinds, offsets, grid, grid_count, sampler, pic_layout, blank, ground, road, satellite: 0.0, town, label, here, marks, sheet, rule, rule_group, lots, sky, targets: [None, None], copies: vec![], clock }
+        Gpu { device, queue, samples, light: false, roads: tune.roads, thin: tune.thin.abs() as f64, line_layout, quads, load: (0, 0), depth_format, frame, frame_group, kinds, offsets, grid, grid_count, sampler, pic_layout, blank, ground, road, satellite: 0.0, town, label, here, marks, sheet, rule, rule_group, lots, sky, targets: [None, None], copies: vec![], clock, sun_layout, linear, compare, sunny: Default::default(), dawn: Some(dawn), shade: None, light_now: None }
+    }
+    /// このコマの太陽光を決める。描き方がまだ出来ていなければ、作り始めて false（出来たら ready を呼ぶ）
+    pub fn shine(&mut self, light: Option<Light>, ready: &Arc<dyn Fn() + Send + Sync>) -> bool {
+        self.light_now = None;
+        let Some(light) = light else {
+            self.shade = None;
+            return false;
+        };
+        if let Some(make) = self.dawn.take() {
+            let (to, ready) = (self.sunny.clone(), ready.clone());
+            let work = move || {
+                let _ = to.set(make());
+                ready();
+            };
+            std::thread::Builder::new().name("dawn".into()).spawn(move || crate::yielding(work)).expect("a thread");
+        }
+        if self.sunny.get().is_none() {
+            return false;
+        }
+        self.light_now = Some(light);
+        if self.shade.is_none() {
+            self.shade = Some(self.shade(1));
+        }
+        true
+    }
+    /// 太陽光の描き方を作っている途中か
+    pub fn dawning(&self) -> bool {
+        self.dawn.is_none() && self.sunny.get().is_none()
+    }
+    /// 影の絵の置き場を作る
+    fn shade(&self, size: u32) -> Shade {
+        let t = self.device.create_texture(&TextureDescriptor {
+            label: None,
+            size: Extent3d { width: size, height: size, depth_or_array_layers: 2 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Depth32Float,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let both = t.create_view(&TextureViewDescriptor { dimension: Some(TextureViewDimension::D2Array), ..Default::default() });
+        let views = [0, 1].map(|k| t.create_view(&TextureViewDescriptor { dimension: Some(TextureViewDimension::D2), base_array_layer: k, array_layer_count: Some(1), ..Default::default() }));
+        let v = BindingResource::TextureView;
+        let s = BindingResource::Sampler;
+        let group = bind(&self.device, &self.sun_layout, &[self.frame.as_entire_binding(), s(&self.linear), v(self.sunny.get().map_or(&self.blank, |y| &y.lamps)), v(&self.blank), v(&both), s(&self.compare)]);
+        Shade { views, group, range: None, drawn: [None, None] }
+    }
+    /// 影の絵の範囲を決める。towns＝影を落とす物が在る。影が要らなければ None
+    pub fn aim(&mut self, eye: &Eye, towns: bool) -> Option<Reach> {
+        let light = self.light_now.filter(|l| l.shade > 0.0 && towns);
+        let Some(light) = light else {
+            self.shade.iter_mut().for_each(|s| s.range = None);
+            return None;
+        };
+        let size = style().shadow.size;
+        if self.shade.as_ref().is_none_or(|s| s.views[0].texture().width() != size) {
+            self.shade = Some(self.shade(size));
+        }
+        let s = self.shade.as_mut()?;
+        s.range = Some(Reach::new(eye, light.dir, s.range, size as f64, SPARE));
+        s.range
+    }
+    /// 影の絵の 1 枚の、今の細かさ（1 画素が何 m か）
+    pub fn grain(r: &Reach, k: usize) -> f64 {
+        r.patch(k).map_or(0.0, |p| 2.0 * p.r[0] / style().shadow.size as f64)
+    }
+    /// 影の絵の k 枚目を描き直すか。Err＝描き直したいが、まだ待つ
+    pub fn stale(&mut self, k: usize, sign: u64) -> Result<bool, std::time::Duration> {
+        let Some(s) = &mut self.shade else { return Ok(false) };
+        let Some(patch) = s.range.and_then(|r| r.patch(k)) else { return Ok(false) };
+        let now = std::time::Instant::now();
+        if let Some((p, old, at)) = s.drawn[k] && p == patch {
+            if old == sign {
+                return Ok(false);
+            }
+            if now - at < CAST {
+                return Err(CAST - (now - at));
+            }
+        }
+        s.drawn[k] = Some((patch, sign, now));
+        Ok(true)
     }
     /// 直近に測れた、GPU が 1 コマを描いた時間（ms）。測れない端末では 0
     pub fn gpu_ms(&self) -> f64 {
@@ -665,7 +878,7 @@ impl Gpu {
     pub fn queue_copies(&mut self, c: Copies) {
         self.copies.push(c);
     }
-    pub fn draw(&mut self, to: &TextureView, size: (u32, u32), eye: &Eye, items: &[Item], towns: &(Rule, Vec<(Lot, &TownMesh)>), marks: &[Corner2], labels: &[Stamp], clearance: f64, green: f64) {
+    pub fn draw(&mut self, to: &TextureView, size: (u32, u32), eye: &Eye, items: &[Item], towns: &(Rule, Vec<(Lot, &TownMesh)>), casts: &[Cast], marks: &[Corner2], labels: &[Stamp], clearance: f64, green: f64) {
         self.sheet.clock += 1;
         if !labels.is_empty() {
             let scale = [2.0 / size.0 as f32, 2.0 / size.1 as f32];
@@ -683,16 +896,21 @@ impl Gpu {
         }
         let (rule, towns) = towns;
         self.queue.write_buffer(&self.rule, 0, bytemuck::cast_slice(&[rule.per, rule.range, rule.plain, UNIT as f32, rule.raise, rule.full, 0.0, 0.0]));
+        // 影の絵に描く棟は、画面に描く棟の後ろに並べる
         let off: Vec<[f32; 8]> = towns
             .iter()
+            .chain(casts.iter().flat_map(|c| &c.1))
             .map(|(l, _)| {
                 let c = l.id.center();
                 let (p, u) = (sub(c, eye.pos).map(|v| v as f32), unit(c).map(|v| v as f32));
                 [p[0], p[1], p[2], 1.0, u[0], u[1], u[2], l.grown]
             })
             .collect();
+        if off.len() as u64 * 32 > self.lots.size() {
+            self.lots = offsets(&self.device, off.len().next_power_of_two());
+        }
         self.queue.write_buffer(&self.lots, 0, bytemuck::cast_slice(&off));
-        self.queue.write_buffer(&self.frame, 0, bytemuck::cast_slice(&uniforms(eye, clearance, green, self.thin, self.satellite)));
+        self.queue.write_buffer(&self.frame, 0, bytemuck::cast_slice(&uniforms(eye, clearance, green, self.thin, self.satellite, self.light_now, self.shade.as_ref().and_then(|s| s.range), !self.light)));
         let off: Vec<[f32; 8]> = items
             .iter()
             .map(|t| {
@@ -731,6 +949,29 @@ impl Gpu {
         let t = self.targets[slot].as_ref().unwrap();
         let clock = self.clock.as_ref().filter(|c| !*c.busy.lock().unwrap());
         let mut enc = self.device.create_command_encoder(&Default::default());
+        let sunny = self.light_now.and(self.sunny.get());
+        if let (Some(y), Some(s)) = (sunny, &self.shade) {
+            let mut i = towns.len() as u32;
+            for (k, lots) in casts {
+                let mut p = enc.begin_render_pass(&RenderPassDescriptor {
+                    depth_stencil_attachment: Some(RenderPassDepthStencilAttachment { view: &s.views[*k], depth_ops: Some(Operations { load: LoadOp::Clear(1.0), store: StoreOp::Store }), stencil_ops: None }),
+                    ..Default::default()
+                });
+                p.set_pipeline(&y.cast);
+                p.set_bind_group(0, &y.group, &[]);
+                p.set_bind_group(1, &self.rule_group, &[]);
+                p.set_bind_group(2, &self.kinds, &[*k as u32 * 2 * KIND as u32]); // 道の種類の番号を、そのまま 0・1 として使う
+                p.set_vertex_buffer(1, self.lots.slice(..));
+                for (l, m) in lots {
+                    p.set_vertex_buffer(0, m.corners.slice(..));
+                    p.set_index_buffer(m.indices.slice(..), IndexFormat::Uint32);
+                    for &[first, n] in &l.runs {
+                        p.draw_indexed(first..first + n, 0, i..i + 1);
+                    }
+                    i += 1;
+                }
+            }
+        }
         {
             let mut p = enc.begin_render_pass(&RenderPassDescriptor {
                 label: None,
@@ -749,10 +990,10 @@ impl Gpu {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            p.set_bind_group(0, &self.frame_group, &[]);
+            p.set_bind_group(0, sunny.and(self.shade.as_ref()).map_or(&self.frame_group, |s| &s.group), &[]);
             // 建物を先に、近い順に＝隠れた地面と道の画素を塗らずに済む
             if !towns.is_empty() {
-                p.set_pipeline(&self.town[self.light as usize]);
+                p.set_pipeline(&sunny.map_or(&self.town, |y| &y.town)[self.light as usize]);
                 p.set_bind_group(1, &self.rule_group, &[]);
                 p.set_vertex_buffer(1, self.lots.slice(..));
                 for (i, (l, m)) in (0..).zip(towns) {
@@ -767,9 +1008,9 @@ impl Gpu {
             p.set_vertex_buffer(1, self.offsets.slice(..));
             let mut laid = None;
             for (i, t) in (0..).zip(items) {
-                let how = if self.satellite > 0.0 { 2 } else { t.mesh.laid as usize };
+                let how = if sunny.is_some() { 3 } else if self.satellite > 0.0 { 2 } else { t.mesh.laid as usize };
                 if laid != Some(how) {
-                    p.set_pipeline(&self.ground[how][self.light as usize]);
+                    p.set_pipeline(&sunny.map_or_else(|| &self.ground[how], |y| &y.ground)[self.light as usize]);
                     laid = Some(how);
                 }
                 p.set_stencil_reference(t.rank);
@@ -778,7 +1019,7 @@ impl Gpu {
                 p.draw_indexed(0..self.grid_count, 0, i..i + 1);
             }
             // 道：縁を全部敷いてから、種類の低い順に中を塗る（タイルを跨いでも重なりの順が同じ）
-            p.set_pipeline(&self.road[(self.satellite > 0.0) as usize][self.light as usize]);
+            p.set_pipeline(&sunny.map_or(&self.road[(self.satellite > 0.0) as usize], |y| &y.road)[self.light as usize]);
             let pulled = self.roads != Roads::Copies;
             if pulled {
                 p.set_index_buffer(self.quads.slice(..), IndexFormat::Uint16);
@@ -814,8 +1055,21 @@ impl Gpu {
                     }
                 }
             }
-            p.set_pipeline(&self.sky[self.light as usize]);
+            // 影：地面と道の上に 1 度だけ掛ける
+            if let (Some(y), Some(r)) = (sunny, self.shade.as_ref().and_then(|s| s.range)) {
+                p.set_pipeline(&y.shadow[self.light as usize]);
+                p.set_index_buffer(self.grid.slice(..), IndexFormat::Uint16);
+                p.set_vertex_buffer(1, self.offsets.slice(..));
+                let wide = r.far.unwrap_or(r.near);
+                for (i, t) in (0..).zip(items).filter(|(_, t)| r.touches(&wide, t.center, t.r)) {
+                    p.set_stencil_reference(t.rank);
+                    p.set_vertex_buffer(0, t.mesh.vertices.slice(..));
+                    p.draw_indexed(0..self.grid_count, 0, i..i + 1);
+                }
+            }
+            p.set_pipeline(&sunny.map_or(&self.sky, |y| &y.sky)[self.light as usize]);
             p.draw(0..3, 0..1);
+            p.set_bind_group(0, &self.frame_group, &[]);
             if !marks.is_empty() {
                 p.set_vertex_buffer(0, self.marks.slice(..));
                 for h in &self.here {
@@ -878,7 +1132,7 @@ fn flat(size: u32, mip_level_count: u32, format: TextureFormat) -> TextureDescri
     }
 }
 /// シェーダーの Frame（並びは v3/src/shaders.ts の struct Frame）。太陽光・影・雲・衛星の絵・配色テーマは切ってある
-fn uniforms(eye: &Eye, clearance: f64, green: f64, thin: f64, satellite: f64) -> Vec<f32> {
+fn uniforms(eye: &Eye, clearance: f64, green: f64, thin: f64, satellite: f64, light: Option<Light>, range: Option<Reach>, smooth: bool) -> Vec<f32> {
     let (r, u, f) = (eye.right, eye.up, eye.fwd);
     let (sx, sy) = (2.0 * eye.focal / eye.w, 2.0 * eye.focal / eye.h);
     let near = (clearance * 0.2).clamp(0.5, 1e5);
@@ -886,7 +1140,13 @@ fn uniforms(eye: &Eye, clearance: f64, green: f64, thin: f64, satellite: f64) ->
     let h = alt.max(2.0);
     let g = to_lon_lat(along(eye.pos, f, eye.dist));
     let k = frame_at(g.0, g.1);
-    let sun = unit(along(along(mul(k.u, 0.8), k.n, 0.45), k.e, -0.55));
+    let still = unit(along(along(mul(k.u, 0.8), k.n, 0.45), k.e, -0.55));
+    // 建物の光は、太陽が出ていれば太陽から（影と合う）・無ければ北西の上から（地面の陰影と同じ向き）
+    let turn = light.map_or(0.0, |l| smoothstep(0.0, 0.15, l.shade));
+    let real = light.map_or(still, |l| l.dir);
+    let sun = unit(along(mul(still, 1.0 - turn), real, turn));
+    let on = light.is_some() as u8 as f64;
+    let lamps = light.map_or(0.0, |l| l.lamps);
     let mut v: Vec<f64> = vec![];
     v.extend([sx * r[0], sy * u[0], 0., f[0], sx * r[1], sy * u[1], 0., f[1], sx * r[2], sy * u[2], 0., f[2], 0., 0., near, 0.]);
     v.extend([r[0], r[1], r[2], 1.0 / sx, u[0], u[1], u[2], 1.0 / sy]);
@@ -896,19 +1156,27 @@ fn uniforms(eye: &Eye, clearance: f64, green: f64, thin: f64, satellite: f64) ->
     v.extend([sun[0], sun[1], sun[2], 0.0]);
     let c = style().building;
     v.extend([c[0], c[1], c[2], 0.85 * (1.0 - smoothstep(2e5, 2e6, alt))]); // tone
-    v.extend([(meters_per_pixel(0.0) * eye.focal).log2(), eye.focal, green, 0.0]); // more
+    v.extend([(meters_per_pixel(0.0) * eye.focal).log2(), eye.focal, green, lamps]); // more
     v.extend([0.0, 0.0, 0.0, satellite]); // grow
-    v.extend([sun[0], sun[1], sun[2], 0.0]); // light
+    v.extend([real[0], real[1], real[2], on]); // light
     v.extend([eye.pos[0], eye.pos[1], eye.pos[2], 0.0]); // home
     v.extend([0.0, 1.0 - smoothstep(5e8, 5e9, alt), 0.0, 1.0]); // space
     v.extend([0.0; 12]); // turn
     v.extend([0.0, 1.0 / eye.focal, 1.0, 0.0]); // veil
     v.extend([0.0, 0.0, eye.dist, 0.0]); // chart
-    v.extend([0.0; 20]); // sunX〜sunFar・shade
+    match (light, range) {
+        (Some(l), Some(r)) => {
+            v.extend(r.rows(eye.pos));
+            // 面から浮かせて読む分。Web 版（1 画素）では、低い太陽で屋根に縞が残る
+            let lift = if smooth { 1.7 } else { 1.2 };
+            v.extend([l.shade, lift * Gpu::grain(&r, 0), lift * Gpu::grain(&r, 1), smooth as u8 as f64]);
+        }
+        _ => v.extend([0.0; 20]), // sunX〜sunFar・shade
+    }
     v.extend([0.0; 11]); // skin 0〜2
-    v.extend([1.0, 0.42, 0.302, 0.18, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 0.0]);
+    v.extend([1.0, 0.42, 0.302, 0.18, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, on]);
     v.extend([0.0; 16]); // ridge
-    v.extend([0.0, 0.0, 0.0, thin]); // over
+    v.extend([0.0, light.map_or(0.0, |l| l.windows), 0.0, thin]); // over
     debug_assert_eq!(v.len(), 148);
     v.into_iter().map(|x| x as f32).collect()
 }

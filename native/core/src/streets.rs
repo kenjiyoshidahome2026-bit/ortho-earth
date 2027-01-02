@@ -298,6 +298,8 @@ impl Street {
 }
 /// このコマの様子
 pub struct Scene<'a> {
+    /// 太陽の向き（夜の所の字を明るくする）
+    pub sun: Option<V3>,
     pub eye: &'a Eye,
     pub zoom: f64,
     pub pitch: f64,
@@ -588,9 +590,11 @@ impl Streets {
                 continue;
             }
             fading |= spot.alpha < 1.0;
+            let dark = v.sun.is_some_and(|s| dot(unit(t.p), s) < style().night.words);
+            let (ink, halo) = if dark { (style().night.text, style().night.halo) } else { (st[s.kind].color, style().halo) };
             for (&(x, y, a), cell) in line.iter().zip(&cells) {
                 gpu.touch(cell);
-                out.push(Stamp::text(cell, [x * v.dpr, y * v.dpr, cell.w as f64, cell.h as f64], a, st[s.kind].color, style().halo, (spot.alpha * v.veil) as f32));
+                out.push(Stamp::text(cell, [x * v.dpr, y * v.dpr, cell.w as f64, cell.h as f64], a, ink, halo, (spot.alpha * v.veil) as f32));
             }
         }
         self.work = [tiles.iter().map(|t| t.len()).sum(), found, tries];

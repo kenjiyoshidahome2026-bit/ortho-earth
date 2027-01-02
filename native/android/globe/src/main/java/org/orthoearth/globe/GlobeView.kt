@@ -95,6 +95,9 @@ class GlobeView(context: Context, private val sources: Sources, private val star
 	var onTap: ((Tap) -> Unit)? = null
 	/** 引いた地図に衛星の絵を使うか（Sources.satellite が在る時。初めは使う） */
 	fun satellite(on: Boolean) = soon { Native.satellite(core, on) }
+	/** 太陽光と影、夜の地図。at＝その時刻（1970 年からのミリ秒。null＝今）。初めは切＝いつも昼の一様な明るさ（電池に軽い） */
+	@JvmOverloads
+	fun sunlight(on: Boolean, at: Long? = null) = soon { Native.sunlight(core, on, at?.let { it / 1000.0 } ?: Double.NaN) }
 	fun untap() = soon { Native.untap(core) }
 	private val five = DoubleArray(5)
 	private fun sight(): View {

@@ -18,14 +18,14 @@ final class Scene: UIResponder, UIWindowSceneDelegate {
 
 /// 試作の画面：地球儀・測った値・出典。
 /// 起動の引数：-view 14/35.68/139.77/50/20（zoom/緯度/経度/傾き/方位）・-web YES（Web 版の ?bench=1 と同じ場面で測る）・-bench YES（決まった道を動かして測る）
-/// -lang ja（local＝土地の名前・none＝出さない）・-samples 1・-aniso 2・-lean NO・-roads 1・-budget 200（MB）・-far 0・-trim NO・-thin 0・-small 0・-most 500000・-ease NO・-fps 120・-signs NO・-keep 0（見た所を端末に控えない）・-alone YES（控えだけで描く）・-walk YES（歩いたふりをして、跡と追いかけを見る）・-sat NO（衛星の絵を使わない）・-lay demo（見本の図形を重ねる）で加減を変える
+/// -lang ja（local＝土地の名前・none＝出さない）・-samples 1・-aniso 2・-lean NO・-roads 1・-budget 200（MB）・-far 0・-trim NO・-thin 0・-small 0・-most 500000・-ease NO・-fps 120・-signs NO・-keep 0（見た所を端末に控えない）・-alone YES（控えだけで描く）・-walk YES（歩いたふりをして、跡と追いかけを見る）・-sun now（太陽光と影。1970 年からの秒なら、その時刻）・-sat NO（衛星の絵を使わない）・-lay demo（見本の図形を重ねる）で加減を変える
 final class Main: UIViewController, UIDocumentPickerDelegate {
 	private var globe: GlobeView!
 	private let words = Main.label()
 	private var bench: Bench?
 	private var feed: HereFeed?
 	private var way = GlobeFollow.off, recording = false
-	private let spot = Main.button("現在地"), pen = Main.button("記録"), box = Main.button("保存"), data = Main.button("データ")
+	private let spot = Main.button("現在地"), pen = Main.button("記録"), box = Main.button("保存"), data = Main.button("データ"), sun = Main.button("太陽")
 	/// 今開いているファイルの名前（画面の糸だけが触る）
 	private var opened: String?
 
@@ -75,6 +75,7 @@ final class Main: UIViewController, UIDocumentPickerDelegate {
 			watch()
 			walk()
 			if args.bool(forKey: "walk") { pretend(start) }
+			if let t = args.string(forKey: "sun") { globe.sunlight(true, at: Double(t).map { Date(timeIntervalSince1970: $0) }) }
 			if args.string(forKey: "lay") == "demo" {
 				var look = GlobeLayerStyle()
 				(look.by, look.colors, look.width, look.radius) = ("kind", ["区域": "#1e88e5", "道順": "#8e24aa", "点": "#00897b"], 3, 6)
@@ -132,8 +133,9 @@ final class Main: UIViewController, UIDocumentPickerDelegate {
 			UIAction(title: "跡を消す", attributes: .destructive) { [weak self] _ in self?.globe.clearTrack() },
 		])
 		data.addAction(UIAction { [weak self] _ in self?.sheets() }, for: .touchUpInside)
+		sun.addAction(UIAction { [weak self] _ in self?.suns() }, for: .touchUpInside)
 		box.addAction(UIAction { [weak self] _ in self?.areas() }, for: .touchUpInside)
-		let row = UIStackView(arrangedSubviews: [spot, pen, box, data])
+		let row = UIStackView(arrangedSubviews: [spot, pen, box, data, sun])
 		row.spacing = 8
 		row.translatesAutoresizingMaskIntoConstraints = false
 		view.addSubview(row)
@@ -165,6 +167,18 @@ final class Main: UIViewController, UIDocumentPickerDelegate {
 				}
 			}
 		}
+	}
+	/// 太陽光と影：切・今・今日の決まった時刻
+	private func suns() {
+		let sheet = UIAlertController(title: "太陽光と影", message: nil, preferredStyle: .actionSheet)
+		sheet.addAction(UIAlertAction(title: "切る", style: .default) { [weak self] _ in self?.globe.sunlight(false) })
+		sheet.addAction(UIAlertAction(title: "今", style: .default) { [weak self] _ in self?.globe.sunlight(true) })
+		for h in [10, 16, 20] {
+			sheet.addAction(UIAlertAction(title: "\(h) 時", style: .default) { [weak self] _ in
+				self?.globe.sunlight(true, at: Calendar.current.date(bySettingHour: h, minute: 0, second: 0, of: Date()))
+			})
+		}
+		ask(sheet)
 	}
 	/// 重ねた物の一覧。ファイルを開く・移る・外す
 	private func sheets() {

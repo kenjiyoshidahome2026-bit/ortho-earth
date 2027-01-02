@@ -198,6 +198,8 @@ public final class GlobeView: UIView {
 	}
 	/// 引いた地図に衛星の絵を使うか（GlobeSources.satellite が在る時。初めは使う）
 	public func satellite(_ on: Bool) { painter.soon { ortho_satellite($0, on) } }
+	/// 太陽光と影、夜の地図。at＝その時刻（nil＝今）。初めは切＝いつも昼の一様な明るさ（電池に軽い）
+	public func sunlight(_ on: Bool, at: Date? = nil) { painter.soon { ortho_sunlight($0, on, at?.timeIntervalSince1970 ?? .nan) } }
 	public func untap() { painter.soon { ortho_untap($0) } }
 	/// 今の眺めを、描く糸から渡す
 	public func spot(_ to: @escaping (GlobeSpot) -> Void) { painter.soon { [painter] in to(painter.sight($0)) } }

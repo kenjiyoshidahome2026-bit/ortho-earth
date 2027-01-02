@@ -19,6 +19,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import java.io.File
 import java.text.DateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import org.orthoearth.globe.Area
@@ -40,6 +41,7 @@ import org.orthoearth.globe.View
  * --ei keep 0＝見た所を端末に控えない（300＝上限の MB）・--ez alone true＝通信をせず、控えた物だけで描く。
  * --ez walk true＝歩いたふりをして、跡と追いかけを見る（位置の許可は要らない）。
  * --es lay demo＝見本の図形を重ねる・--es lay <アプリが読めるファイル>＝それを重ねる（GeoJSON・GeoPBF）。
+ * --es sun now＝太陽光と影（1970 年からの秒なら、その時刻）。
  * --ez sat false＝引いた時も衛星の絵を使わない。
  * --ez signs false＝道路番号の標識を出さない。
  * --ez still true＝決まった眺めで止まって測る。--ei samples 1・--ei aniso 2・--ez lean false・--ei roads 1・--ei budget 200（MB）・--ef far 0・--ez trim false・--ef thin 0・--ef small 0・--ei most 500000・--ez ease false・--ei fps 0で加減を変える
@@ -91,6 +93,7 @@ class MainActivity : Activity() {
 			watch()
 			walk(box)
 			if (intent.getBooleanExtra("walk", false)) pretend(start)
+			intent.getStringExtra("sun")?.let { globe.sunlight(true, it.toLongOrNull()?.times(1000)) }
 			intent.getStringExtra("lay")?.let { if (it == "demo") globe.layers.put("見本", demo(start).toByteArray(), DEMO) else globe.layers.put(File(it).name, File(it)) }
 		}
 	}
@@ -149,6 +152,7 @@ class MainActivity : Activity() {
 		this.box = Button(this).apply { text = "保存"; setOnClickListener { areas() } }
 		row.addView(this.box)
 		row.addView(Button(this).apply { text = "データ"; setOnClickListener { layers() } })
+		row.addView(Button(this).apply { text = "太陽"; setOnClickListener { suns() } })
 		row.layoutParams = FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.START)
 		row.setOnApplyWindowInsetsListener { v, i -> v.translationY = -i.systemWindowInsetBottom.toFloat() - 48; i }
 		box.addView(row)
@@ -202,6 +206,14 @@ class MainActivity : Activity() {
 	}
 	/** 今開いているファイルの名前（描く糸が読み、消す） */
 	@Volatile private var opened: String? = null
+	/** 太陽光と影：切・今・今日の決まった時刻 */
+	private fun suns() {
+		AlertDialog.Builder(this).setTitle("太陽光と影").setItems(arrayOf("切る", "今", "10 時", "16 時", "20 時")) { _, n ->
+			val day = Calendar.getInstance()
+			if (n > 1) day.apply { set(Calendar.HOUR_OF_DAY, intArrayOf(10, 16, 20)[n - 2]); set(Calendar.MINUTE, 0) }
+			globe.sunlight(n > 0, if (n > 1) day.timeInMillis else null)
+		}.show()
+	}
 	/** 重ねた物の一覧。ファイルを開く・移る・外す */
 	private fun layers() = globe.layers.list { list ->
 		runOnUiThread {

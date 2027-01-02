@@ -270,6 +270,11 @@ extern "C" fn ortho_save_list(at: *mut App, to: *mut c_char, room: usize) -> usi
 extern "C" fn ortho_satellite(at: *mut App, on: bool) {
     guard((), || Ok(app(at)?.satellite(on)))
 }
+/// 太陽光と影。time＝1970 年からの秒（NaN＝今）
+#[unsafe(no_mangle)]
+extern "C" fn ortho_sunlight(at: *mut App, on: bool, time: f64) {
+    guard((), || Ok(app(at)?.sunlight(on, time)))
+}
 /// データを重ねる。data が空なら、path のファイルを読む。data は写し取る
 #[unsafe(no_mangle)]
 extern "C" fn ortho_lay(at: *mut App, name: *const c_char, data: *const u8, size: usize, path: *const c_char, style: *const c_char) {

@@ -84,6 +84,8 @@ fn main() {
     let names = (at(12, "ja") != "-").then(|| (at(12, "ja"), Box::new(Font(std::fs::read(font).expect("a font"))) as Box<dyn Ink>));
     let mut globe = Globe::new(gpu::Gpu::new(device.clone(), queue.clone(), format, gpu::Tune { trim: at(8, "1") == "1", thin: at(9, "2").parse().unwrap(), lean: at(5, "1") == "1", roads: ROADS[at(6, "5").parse::<usize>().unwrap()], ..Default::default() }), &sources, start, o, names, Arc::new(|| {})).expect("the bundles");
     globe.problems.iter().for_each(|p| eprintln!("{p}"));
+    // SUN=1970 年からの秒：太陽光と影
+    globe.sunlight = std::env::var("SUN").ok().map(|t| ortho_core::When::At(t.parse().expect("seconds")));
     // HERE=経度/緯度/誤差/向き：現在地の印と、そこへ歩いて来た跡を出す
     if let Ok(h) = std::env::var("HERE") {
         use ortho_core::here::Fix;
@@ -110,10 +112,12 @@ fn main() {
     let mut tap = std::env::var("TAP").ok().map(|t| nums(t, '/'));
     let t = Instant::now();
     loop {
+        let dawning = globe.gpu.dawning();
         let more = globe.frame(&view, (w, h));
         device.poll(PollType::wait_indefinitely()).unwrap();
         let s = globe.stats();
-        if (!more && s.missing == 0 && s.loading == 0 && globe.town_stats().missing == 0 && globe.named()) || t.elapsed() > Duration::from_secs(60) {
+        let soon = dawning || globe.gpu.dawning() || globe.next.is_some_and(|n| n < Duration::from_secs(1));
+        if (!more && !soon && s.missing == 0 && s.loading == 0 && globe.town_stats().missing == 0 && globe.named()) || t.elapsed() > Duration::from_secs(60) {
             let Some(at) = tap.take() else { break };
             globe.tap(at[0], at[1]);
             let hit = loop {

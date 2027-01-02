@@ -2,7 +2,7 @@
 //! 描くのも呼ぶのも、いつも同じ 1 本の糸。
 use crate::labels::Ink;
 use crate::overlay::Input;
-use crate::{Globe, Options, camera::View, here::{Fix, Follow, TURN}, pick::Tap, save::{self, Saver}, data::{Kept, Sources}, gpu, math};
+use crate::{Globe, Options, When, camera::View, here::{Fix, Follow, TURN}, pick::Tap, save::{self, Saver}, data::{Kept, Sources}, gpu, math};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -160,6 +160,11 @@ impl<W: Window> Host<W> {
     /// 引いた地図に衛星の絵を使うか
     pub fn satellite(&mut self, on: bool) {
         self.globe.satellite = on;
+        self.dirty.store(true, Ordering::Release);
+    }
+    /// 太陽光と影。at＝1970 年からの秒（数でなければ今）
+    pub fn sunlight(&mut self, on: bool, at: f64) {
+        self.globe.sunlight = on.then(|| if at.is_finite() { When::At(at) } else { When::Now });
         self.dirty.store(true, Ordering::Release);
     }
     pub fn held(&mut self, held: bool) {

@@ -76,6 +76,26 @@ pub struct StreetStyle {
     pub size: f64,
     pub color: Rgb,
 }
+pub struct Night {
+    /// 引いた地球の街の灯が消える zoom
+    pub lamps: [f64; 2],
+    pub words: f64,
+    pub text: Rgb,
+    pub halo: (Rgb, f64),
+}
+/// 影（意味は v3/src/style.ts の SHADOW）
+pub struct Shadow {
+    pub low: [f64; 2],
+    pub reach: f64,
+    pub relief: f64,
+    pub size: u32,
+}
+/// 夜更けに窓明かりが減る時刻（その場所の太陽の時刻）と、残る割合
+pub struct Windows {
+    pub off: [f64; 2],
+    pub on: [f64; 2],
+    pub least: f64,
+}
 pub struct Style {
     pub streets: Vec<StreetStyle>,
     /// 線の名前を読む束の段 [この zoom から, 段]
@@ -85,6 +105,10 @@ pub struct Style {
     pub places: HashMap<String, PlaceStyle>,
     /// 字の縁取りの色と濃さ
     pub halo: (Rgb, f64),
+    /// 夜の所の字の色と縁。太陽の高さの正弦が words より低い所
+    pub night: Night,
+    pub shadow: Shadow,
+    pub windows: Windows,
     /// 街でこの傾き（度）の間に字を消す
     pub tilt_fade: (f64, f64),
     /// 街とみなす zoom
@@ -116,7 +140,9 @@ fn read(v: &Value) -> Style {
     let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
     let words = |v: &Value| list(v).iter().map(|s| s.as_str().expect("a word").to_string()).collect();
     let map = |v: &Value| v.as_object().cloned().unwrap_or_default();
-    let halo = |i: usize| num(&v["halo"][i]);
+    let tint = |v: &Value| ([0, 1, 2].map(|i| num(&v[i]) as u8), num(&v[3]));
+    let two = |v: &Value| [num(&v[0]), num(&v[1])];
+    let (night, shadow, windows) = (&v["night"], &v["shadow"], &v["windows"]);
     Style {
         streets: list(&v["streets"])
             .iter()
@@ -132,7 +158,10 @@ fn read(v: &Value) -> Style {
                 (k.clone(), PlaceStyle { rank: num(&p["rank"]), from: num(&p["from"]), to: num(&p["to"]), size: stops(&p["size"]), color: rgb(&p["color"]), bold: flag("bold"), dot, world: flag("world") })
             })
             .collect(),
-        halo: ([halo(0) as u8, halo(1) as u8, halo(2) as u8], halo(3)),
+        halo: tint(&v["halo"]),
+        night: Night { lamps: two(&night["lamps"]), words: num(&night["words"]), text: [0, 1, 2].map(|i| num(&night["text"][i]) as u8), halo: tint(&night["halo"]) },
+        shadow: Shadow { low: two(&shadow["low"]), reach: num(&shadow["reach"]), relief: num(&shadow["relief"]), size: num(&shadow["size"]) as u32 },
+        windows: Windows { off: two(&windows["off"]), on: two(&windows["on"]), least: num(&windows["least"]) },
         tilt_fade: (num(&v["tiltFade"][0]), num(&v["tiltFade"][1])),
         feet: num(&v["feet"]),
         land: rgb(&v["land"]),

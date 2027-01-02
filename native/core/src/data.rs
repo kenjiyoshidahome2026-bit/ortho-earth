@@ -318,7 +318,7 @@ impl<'a> Bytes<'a> {
     }
 }
 /// 絵のタイル（WebP か PNG。目録の format でなく中身で見分ける＝ブラウザと同じ）→ 濃さを掛けた RGBA
-fn picture(b: &[u8]) -> Res<Pixmap> {
+pub fn picture(b: &[u8]) -> Res<Pixmap> {
     if b.starts_with(b"\x89PNG") {
         return Pixmap::decode_png(b).map_err(err);
     }

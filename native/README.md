@@ -50,7 +50,7 @@ xcrun devicectl device process launch --console --device <端末> org.orthoearth
 
 ## まだ無い物
 
-太陽と影・雲・トンネルの地中の線・タイルの溶ける切り替え・利用者のデータの、配信したタイル（`equalsplit` のフォルダ）での重ね合わせ。
+山の影・雲・トンネルの地中の線・タイルの溶ける切り替え・利用者のデータの、配信したタイル（`equalsplit` のフォルダ）での重ね合わせ。
 
 一度見た所は、端末の控え（`core/src/keep.rs`、上限 300 MB）から開く。目録だけは毎回配信元へ確かめ、届かなければ控えの目録で開く。地名の言葉の表は控えで先に出し、裏で新しくする。
 
@@ -59,6 +59,8 @@ xcrun devicectl device process launch --console --device <端末> org.orthoearth
 選んだ範囲の保存は `core/src/save.rs`（部品の口は `globe.saves`）。地図と同じ読み手に同じ所を読ませ、答えを全部取っておく。控えと違い、消すまで残る。束が上げ直されても、保存した時の版で読める。1 度に保存できるのは、段 12 のタイル（約 1.6 km 角）3000 枚まで。
 
 引いた時の衛星の絵は `Sources.satellite` の束（WebP）を、Web 版と同じ zoom 6〜7.2 で地図へ溶かす（`data.rs` の `photo`。切り替えは `satellite`）。
+
+太陽光と影は `sunlight`（初めは切。`sun.rs`）。影の絵は手前と遠くの 2 枚（各 2048 画素、計 32 MB。太陽光を使う間だけ持つ）で、範囲を地面に固定し、はみ出すか建物が増えた時だけ描き直す。今の時刻の太陽は 1 分ごとに動かす。
 
 利用者のデータ（GeoJSON・GeoPBF。gzip も）は `core/src/geo.rs` が読み、`core/src/overlay.rs` が地面のタイルごとの透ける絵にする（部品の口は `globe.layers`）。見た目の決まりは Web 版の OverlayStyle と同じ。押すと `onTap` の `feature` に、どのデータの何番目かと属性が入る。中身は端末の外へ送らない。手元では `LAY='a.geojson|{"fill":0.2}' TAP=400/300` を付けて shoot を動かす。
 

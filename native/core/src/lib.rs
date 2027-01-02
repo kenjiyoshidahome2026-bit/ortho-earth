@@ -21,6 +21,7 @@ pub mod save;
 pub mod signs;
 pub mod streets;
 pub mod style;
+pub mod sun;
 pub mod tiles;
 
 use buildings::{Rule, Towns};
@@ -94,6 +95,8 @@ pub struct Globe {
     pub here: here::Here,
     /// 引いた地図に衛星の絵を使う（束が在る時）
     pub satellite: bool,
+    /// 太陽光と影。None＝いつでも昼の一様な明るさ
+    pub sunlight: Option<When>,
     /// 重い時、動いている間だけ縁のなめらかさを切る
     pub ease: bool,
     /// 端末が熱い。ease なら、動いている間は初めから軽く描く
@@ -108,6 +111,15 @@ pub struct Globe {
     /// 直近のコマの内訳（ms）：届いた物を受け取る・タイルと建物を選ぶ・地名・描く命令を作って送る
     pub spent: [f64; 4],
 }
+/// いつの太陽か
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum When {
+    /// 今。太陽は 1 分ごとに動かす（電池のため。1 分で 0.25 度）
+    Now,
+    /// 1970 年からの秒
+    At(f64),
+}
+const MINUTE: f64 = 60.0;
 /// 動いている間のコマの間隔。GPU の時間では決めない＝余裕のある時は GPU が自分で速さを落とし、いつも忙しく見える
 #[derive(Default)]
 struct Pace {
@@ -149,7 +161,7 @@ impl Globe {
         let labels = names.and_then(|(lang, ink)| Labels::new(data.clone(), lang, ink, o.dpr, o.signs, arrived.clone()));
         let overlays = overlay::Overlays::new(arrived.clone());
         let tiles = Tiles::new(data.clone(), gpu.loader(), o.dpr, o.workers, o.budget, o.far, o.bake, overlays.scene(), arrived.clone());
-        Ok(Globe { camera: Camera::new(view), gpu, tiles, towns, labels, small: o.small, dpr: o.dpr, attribution, problems, keep, held: false, held_bytes: (0, 0), heard: 0, glide: Default::default(), fly: None, data, chosen: Default::default(), arrived, overlays, here: Default::default(), satellite: true, ease: false, hot: false, staying: true, last: None, pace: Pace::default(), next: None, spent: [0.0; 4] })
+        Ok(Globe { camera: Camera::new(view), gpu, tiles, towns, labels, small: o.small, dpr: o.dpr, attribution, problems, keep, held: false, held_bytes: (0, 0), heard: 0, glide: Default::default(), fly: None, data, chosen: Default::default(), arrived, overlays, here: Default::default(), satellite: true, sunlight: None, ease: false, hot: false, staying: true, last: None, pace: Pace::default(), next: None, spent: [0.0; 4] })
     }
     /// この眺めにする
     pub fn look(&mut self, view: View) {
@@ -297,6 +309,19 @@ impl Globe {
         let View { zoom, pitch, .. } = self.camera.view;
         let [near, far] = ground::SATELLITE;
         self.gpu.satellite = if self.satellite && self.data.has_satellite() { 1.0 - math::smoothstep(near, far, zoom) } else { 0.0 };
+        let clock = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |t| t.as_secs_f64());
+        let light = self.sunlight.map(|w| {
+            let dir = sun::toward(match w {
+                When::Now => (clock / MINUTE).floor() * MINUTE,
+                When::At(t) => t,
+            });
+            let up = math::frame_at(lon, lat).u;
+            sun::Light { dir, shade: sun::strength(dir, up), windows: sun::windows(dir, up), lamps: 1.0 - math::smoothstep(style::style().night.lamps[0], style::style().night.lamps[1], zoom) }
+        });
+        let shining = self.gpu.shine(light, &self.arrived);
+        if let Some(l) = &mut self.labels {
+            l.sun = light.filter(|_| shining).map(|l| l.dir);
+        }
         let mut rule = Rule::new(&eye, zoom, pitch, self.small);
         let tiles = &mut self.tiles;
         let (lots, growing) = self.towns.as_mut().map_or_else(Default::default, |t| t.pick(&eye, zoom, &mut rule, |id| tiles.sphere(id)));
@@ -326,11 +351,34 @@ impl Globe {
                 let zooms = (reach - (d + r).log2(), if d > r { reach - (d - r).log2() } else { f64::INFINITY });
                 let aim = reach - eye.dist.log2();
                 let zooms = (self.gpu.road_zoom(zooms.0, aim), self.gpu.road_zoom(zooms.1, aim));
-                Item { mesh: self.tiles.mesh(id), center: id.center(), rank, zooms, lined: self.gpu.lines_at((d - r) / eye.dist) }
+                Item { mesh: self.tiles.mesh(id), center: id.center(), r, rank, zooms, lined: self.gpu.lines_at((d - r) / eye.dist) }
             })
             .collect();
+        // 影の絵：範囲か中身が変わった 1 枚だけ描き直す
+        let mut casts: Vec<gpu::Cast> = vec![];
+        let mut later: Option<std::time::Duration> = None;
+        if let Some(reach) = self.gpu.aim(&eye, !lots.is_empty())
+            && let Some(towns) = &self.towns
+        {
+            for k in 0..2 {
+                let Some(patch) = reach.patch(k) else { continue };
+                let (list, sign) = towns.cast(&reach, &patch, &eye, &rule, (2.0 * Gpu::grain(&reach, k)) as f32);
+                match self.gpu.stale(k, sign) {
+                    Ok(true) => casts.push((k, list.into_iter().map(|l| (towns.mesh(l.id), l)).map(|(m, l)| (l, m)).collect())),
+                    Ok(false) => {}
+                    Err(wait) => later = Some(later.map_or(wait, |l| l.min(wait))),
+                }
+            }
+        }
+        if shining && self.sunlight == Some(When::Now) {
+            let wait = std::time::Duration::from_secs_f64(MINUTE - clock % MINUTE + 0.05);
+            later = Some(later.map_or(wait, |l| l.min(wait)));
+        }
+        if let Some(l) = later {
+            self.next = Some(self.next.map_or(l, |n| n.min(l)));
+        }
         let lots = lots.into_iter().map(|l| (self.towns.as_ref().unwrap().mesh(l.id), l)).map(|(m, l)| (l, m)).collect();
-        self.gpu.draw(to, size, &eye, &items, &(rule, lots), &marks, &stamps, clearance, last_zoom(style::style().green_order - 1, self.dpr));
+        self.gpu.draw(to, size, &eye, &items, &(rule, lots), &casts, &marks, &stamps, clearance, last_zoom(style::style().green_order - 1, self.dpr));
         self.spent = [landed, chosen, named, lap()];
         // 現在地を追うだけの間は、建物の立ち上がりなども 30 fps で足りる（電池のため）
         if calm && !more && (growing || fading) {

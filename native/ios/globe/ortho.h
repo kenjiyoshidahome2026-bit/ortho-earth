@@ -61,6 +61,8 @@ size_t ortho_save_state(Ortho *_Nonnull at, char *_Nonnull to, size_t room);
 size_t ortho_save_list(Ortho *_Nonnull at, char *_Nonnull to, size_t room);
 /// 引いた地図に衛星の絵を使うか
 void ortho_satellite(Ortho *_Nonnull at, bool on);
+/// 太陽光と影。time＝1970 年からの秒（NAN＝今）
+void ortho_sunlight(Ortho *_Nonnull at, bool on, double time);
 /// データ（GeoJSON・GeoPBF）を重ねる。data が無ければ path のファイルを読む。data は写し取るので、戻ったら捨ててよい
 void ortho_lay(Ortho *_Nonnull at, const char *_Nonnull name, const uint8_t *_Nullable data, size_t size, const char *_Nonnull path, const char *_Nonnull style);
 /// what＝0 見せ方を替える・1 外す・2 全体が見える所へ飛ぶ。返すのは失敗のわけの長さ（0＝できた）

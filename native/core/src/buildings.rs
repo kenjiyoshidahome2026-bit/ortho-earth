@@ -5,6 +5,7 @@ use crate::camera::Eye;
 use crate::data::{Blocks, Data};
 use crate::gpu::{Loader, TownMesh};
 use crate::math::*;
+use crate::sun::{Patch, Reach};
 use crate::tiles::Cull;
 use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -51,6 +52,12 @@ pub struct Chunk {
     steps: [u32; STEPS.len() + 1],
     center: [f32; 3],
     r: f32,
+}
+impl Chunk {
+    /// この高さ（m）以上の棟の、三角形の頂点の数
+    fn count(&self, least: f32) -> u32 {
+        self.steps[STEPS.partition_point(|&s| s <= least).checked_sub(1).unwrap_or(STEPS.len())]
+    }
 }
 #[derive(Default)]
 pub struct Town {
@@ -318,6 +325,41 @@ impl Towns {
     pub fn mesh(&self, id: Id) -> &TownMesh {
         self.kept[&id].mesh.as_ref().unwrap()
     }
+    /// 影の絵の 1 枚に入る棟：画面の外で影だけが入って来る物も（持っている分だけ）。least＝これより低い棟は影の絵で潰れる（m）。
+    /// 2 つ目＝中身の印（同じなら、影の絵も同じ）
+    pub fn cast(&self, reach: &Reach, patch: &Patch, eye: &Eye, rule: &Rule, least: f32) -> (Vec<Lot>, u64) {
+        let now = Instant::now();
+        // 低い棟を省く強さは、少しずつ動く間は同じと見る
+        let mut sign = (rule.raise.ln() * 4.0).round() as u64;
+        let mut lots = vec![];
+        let side = tile_side(self.order) + 300.0;
+        for (&id, k) in &self.kept {
+            let Some(m) = k.mesh.as_ref().filter(|_| reach.touches(patch, id.center(), side)) else { continue };
+            let o = id.center();
+            let grown = ((now - k.born).as_secs_f32() / GROW).min(1.0);
+            let mut runs: Vec<[u32; 2]> = vec![];
+            for c in &m.chunks {
+                let p = [0, 1, 2].map(|i| o[i] + c.center[i] as f64);
+                if !reach.touches(patch, p, c.r as f64) {
+                    continue;
+                }
+                let d = (len(sub(p, eye.pos)) as f32 - c.r).max(0.0);
+                let n = c.count((0.7 * rule.least(d)).max(least));
+                match runs.last_mut() {
+                    _ if n == 0 => {}
+                    Some(r) if r[0] + r[1] == c.first => r[1] += n,
+                    _ => runs.push([c.first, n]),
+                }
+            }
+            if runs.is_empty() {
+                continue;
+            }
+            let one = id.npix.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (k.least.to_bits() as u64) << 20 ^ grown.to_bits() as u64 ^ (k.fine as u64) << 60;
+            sign = sign.wrapping_add(one.wrapping_mul(0xbf58_476d_1ce4_e5b9));
+            lots.push(Lot { id, grown, runs });
+        }
+        (lots, sign)
+    }
     pub fn order(&self) -> u32 {
         self.order
     }
@@ -402,7 +444,7 @@ impl Towns {
             };
             seen.push((id, m.chunks.iter().filter_map(near).collect()));
         }
-        let count = |c: &Chunk, d: f32, rule: &Rule| c.steps[STEPS.partition_point(|&s| s <= 0.7 * rule.least(d)).checked_sub(1).unwrap_or(STEPS.len())];
+        let count = |c: &Chunk, d: f32, rule: &Rule| c.count(0.7 * rule.least(d));
         let total = |k: f32| {
             let r = Rule { raise: k, ..*rule };
             seen.iter().flat_map(|s| &s.1).map(|(c, d)| count(c, *d, &r) as u64 / 3).sum::<u64>()

@@ -207,6 +207,8 @@ pub struct Stats {
     pub failed: u64,
 }
 pub struct Labels {
+    /// 太陽の向き（夜の所の字を明るくする）。None＝どこも昼
+    pub sun: Option<V3>,
     orders: Vec<u32>,
     world: bool,
     dpr: f64,
@@ -359,7 +361,7 @@ impl Labels {
             }
         };
         std::thread::Builder::new().name("ink".into()).spawn(work).expect("a thread");
-        Some(Labels {
+        Some(Labels { sun: None,
             orders,
             world,
             dpr,
@@ -693,9 +695,11 @@ impl Labels {
             fading |= !still; // 止まった後にもう 1 コマ＝画素に合わせる
             let k = self.dpr;
             let (st, ty) = (it.style, y + it.slot * size);
+            let dark = self.sun.is_some_and(|s| dot(unit(it.p), s) < style().night.words);
+            let (ink, halo) = if dark { (s.night.text, s.night.halo) } else { (st.color, s.halo) };
             if let Some(d) = &st.dot {
                 let mut disc = |r: f64, c: Rgb, a: f64| out.push(Stamp::disc(x * k, y * k, r * k, c, a as f32 * alpha));
-                disc(d.r + HALO / 2.0, s.halo.0, s.halo.1);
+                disc(d.r + HALO / 2.0, halo.0, halo.1);
                 match d.ring {
                     Some(ring) => {
                         disc(d.r + 0.65, ring, 1.0);
@@ -711,11 +715,11 @@ impl Labels {
                 // 止まっている時は画素に合わせる＝にじまない。動いている間は合わせない＝震えない
                 (x, y) = ((x - w / 2.0).round() + w / 2.0, (y - h / 2.0).round() + h / 2.0);
             }
-            out.push(Stamp::text(&cell, [x, y, w, h], 0.0, st.color, s.halo, alpha));
+            out.push(Stamp::text(&cell, [x, y, w, h], 0.0, ink, halo, alpha));
             gpu.touch(&cell);
         }
         // 線の名前は、地名が取った所を避ける
-        let scene = Scene { eye, zoom, pitch: view.pitch, dpr: self.dpr, frame: f, step, veil, moving, behind: if tilted { Some(&behind) } else { None } };
+        let scene = Scene { sun: self.sun, eye, zoom, pitch: view.pitch, dpr: self.dpr, frame: f, step, veil, moving, behind: if tilted { Some(&behind) } else { None } };
         let before = Instant::now();
         let (along, mut lines) = (&self.along, vec![]);
         for (id, l) in &mut self.lines {
