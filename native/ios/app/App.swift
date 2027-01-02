@@ -1,0 +1,92 @@
+import UIKit
+
+@main
+final class App: UIResponder, UIApplicationDelegate {}
+
+/// Info.plist の場面の設定が、この名で呼ぶ
+final class Scene: UIResponder, UIWindowSceneDelegate {
+	var window: UIWindow?
+	func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
+		guard let scene = scene as? UIWindowScene else { return }
+		let w = UIWindow(windowScene: scene)
+		w.rootViewController = Main()
+		w.makeKeyAndVisible()
+		window = w
+	}
+}
+
+/// 試作の画面：地球儀・測った値・出典。
+/// 起動の引数：-view 14/35.68/139.77/50/20（zoom/緯度/経度/傾き/方位）・-web YES（Web 版の ?bench=1 と同じ場面で測る）・-bench YES（決まった道を動かして測る）
+/// -lang ja（local＝土地の名前・none＝出さない）・-samples 1・-aniso 2・-lean NO・-roads 1・-budget 200（MB）・-far 0・-trim NO・-thin 0・-small 0・-most 500000・-ease NO・-fps 120・-signs NO で加減を変える
+final class Main: UIViewController {
+	private var globe: GlobeView!
+	private let words = Main.label(), credit = Main.label()
+	private var bench: Bench?
+
+	override var prefersStatusBarHidden: Bool { true }
+	override func loadView() {
+		let args = UserDefaults.standard
+		func has(_ k: String) -> Bool { args.object(forKey: k) != nil }
+		let r2 = "https://r2.equaltiles.org/GIS/hpx/"
+		var s = GlobeSources(map: r2 + "jtrial-parts/base")
+		s.patch = r2 + "jtrial/world/roads-patch"
+		s.dem = r2 + "jtrial-parts/dem"
+		s.world = Bundle.main.resourceURL?.appendingPathComponent("world").path
+		s.coast = r2 + "jtrial/world/coast"
+		s.buildings = ["jtrial/world/buildings-far", "jtrial-parts/buildings-patch", "jtrial-parts/buildings"].map { r2 + $0 }
+		s.places = r2 + "jtrial/world/places"
+		s.words = r2 + "jtrial/world/places/words"
+		var t = GlobeTune()
+		t.signs = true
+		for (k, at) in [("samples", \GlobeTune.samples), ("aniso", \.aniso), ("roads", \.roads), ("most", \.most), ("fps", \.fps)] as [(String, WritableKeyPath<GlobeTune, Int>)] where has(k) { t[keyPath: at] = args.integer(forKey: k) }
+		for (k, at) in [("far", \GlobeTune.far), ("thin", \.thin), ("small", \.small)] as [(String, WritableKeyPath<GlobeTune, Double>)] where has(k) { t[keyPath: at] = args.double(forKey: k) }
+		for (k, at) in [("lean", \GlobeTune.lean), ("trim", \.trim), ("ease", \.ease), ("signs", \.signs)] as [(String, WritableKeyPath<GlobeTune, Bool>)] where has(k) { t[keyPath: at] = args.bool(forKey: k) }
+		if has("budget") { t.budget = args.integer(forKey: "budget") << 20 }
+		if let l = args.string(forKey: "lang") { t.lang = l == "none" ? "" : l }
+		let plan: Bench.Plan? = args.bool(forKey: "web") ? .web : args.bool(forKey: "bench") ? .route : nil
+		let start = args.string(forKey: "view").flatMap(Main.spot) ?? plan?.start ?? GlobeSpot(138.5, 36, 3.2)
+		globe = GlobeView(sources: s, start: start, tune: t)
+		view = globe
+		credit.text = " © OpenStreetMap contributors / EqualTiles "
+		for (l, edge) in [(words, true), (credit, false)] {
+			view.addSubview(l)
+			l.translatesAutoresizingMaskIntoConstraints = false
+			let safe = view.safeAreaLayoutGuide
+			NSLayoutConstraint.activate(
+				edge
+					? [l.topAnchor.constraint(equalTo: safe.topAnchor), l.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 8), l.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -8)]
+					: [l.bottomAnchor.constraint(equalTo: safe.bottomAnchor), l.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -8)])
+		}
+		globe.onError = { [words] e in DispatchQueue.main.async { words.text = "止まりました：\(e)" } }
+		UIApplication.shared.isIdleTimerDisabled = true
+		if let plan {
+			print("ortho-bench tune \(t)")
+			bench = Bench(globe, plan) { [words] line in DispatchQueue.main.async { words.text = (words.text ?? "") + line + "\n" } }
+		} else { watch() }
+	}
+	/// ふだん：続けて描いたコマの間隔を、1 秒ごとに見せる
+	private func watch() {
+		var last = 0.0, shown = 0.0, gaps: [Double] = []
+		globe.onFrame = { [weak globe, words] now, drew in
+			if drew, last != 0 { gaps.append(now - last) }
+			last = drew ? now : 0
+			guard now - shown > 1 else { return }
+			shown = now
+			let fps = gaps.isEmpty ? "静止" : String(format: "%.0f fps", Double(gaps.count) / gaps.reduce(0, +))
+			gaps.removeAll()
+			globe?.stats { s in DispatchQueue.main.async { words.text = "\(fps)\n\(s)" } }
+		}
+	}
+	private static func label() -> UILabel {
+		let l = UILabel()
+		l.textColor = .white
+		l.backgroundColor = UIColor(white: 0, alpha: 0.4)
+		l.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
+		l.numberOfLines = 0
+		return l
+	}
+	private static func spot(_ s: String) -> GlobeSpot? {
+		let n = s.split(separator: "/").compactMap { Double($0) }
+		return n.count < 3 ? nil : GlobeSpot(n[2], n[1], n[0], n.count > 3 ? n[3] : 0, n.count > 4 ? n[4] : 0)
+	}
+}

@@ -964,7 +964,6 @@ dependencies = [
  "log",
  "ndk",
  "ortho-core",
- "pollster",
  "wgpu",
 ]
 
@@ -987,6 +986,15 @@ dependencies = [
  "tiny-skia",
  "ttf-parser",
  "ureq",
+ "wgpu",
+]
+
+[[package]]
+name = "ortho-ios"
+version = "0.0.1"
+dependencies = [
+ "log",
+ "ortho-core",
  "wgpu",
 ]
 

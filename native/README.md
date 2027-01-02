@@ -9,6 +9,9 @@ Android と iPhone で共に使う描画の芯を、Rust と wgpu で作る所�
 | `android/rust/` | Kotlin から芯を呼ぶ橋 |
 | `android/globe/` | 他のアプリに組み込む部品（`GlobeView`） |
 | `android/app/` | 部品を試すアプリ |
+| `ios/rust/` | Swift から芯を呼ぶ橋 |
+| `ios/globe/` | 他のアプリに組み込む部品（`GlobeView`） |
+| `ios/app/` | 部品を試すアプリ |
 | `tools/export-shaders.mjs` | `v3/src` のシェーダーと色を書き出す。`--check` で古くなっていないかを見る |
 
 ## 手元で
@@ -34,6 +37,17 @@ adb shell am start -S -n org.orthoearth.trial/org.orthoearth.app.MainActivity --
 adb logcat -s ortho ortho-bench
 ```
 
+## iPhone
+
+要る物：Xcode（iOS 17 以降）・Rust の `aarch64-apple-ios`（シミュレータなら `aarch64-apple-ios-sim` も）。Rust の芯は、Xcode が `build-core.sh` で一緒に組む。
+
+```sh
+cd native/ios
+xcodebuild -project OrthoTrial.xcodeproj -scheme OrthoTrial -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO   # 署名なし＝組めるかを見るだけ
+xcodebuild … DEVELOPMENT_TEAM=<チーム> -allowProvisioningUpdates                                                                                 # 実機に入れる時
+xcrun devicectl device process launch --console --device <端末> org.orthoearth.trial -view 14/35.681/139.767/50/20
+```
+
 ## まだ無い物
 
-道路番号の標識・衛星の絵・太陽と影・雲・トンネルの地中の線・タイルの溶ける切り替え・端末への保存。
+衛星の絵・太陽と影・雲・トンネルの地中の線・タイルの溶ける切り替え・端末への保存。

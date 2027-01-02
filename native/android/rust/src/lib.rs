@@ -4,13 +4,10 @@ use jni::JNIEnv;
 use jni::objects::{JClass, JObject, JString};
 use jni::sys::{jboolean, jdouble, jint, jlong, jstring};
 use ndk::native_window::NativeWindow;
+use ortho_core::host::{self, Window};
 use ortho_core::labels::{Ink, Inked};
-use ortho_core::{Globe, Options, camera::View, data::Sources, gpu, math};
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
-use wgpu::*;
+use ortho_core::{Options, camera::View, gpu};
+use wgpu::SurfaceTargetUnsafe;
 
 /// 字を絵にする端末の機能（Kotlin の Ink.draw）
 struct Pen {
@@ -44,118 +41,25 @@ impl Ink for Pen {
         Some(Inked { w: n(0)?, h: n(4)?, width: f32::from_bits(n(8)?), data: b[12..].to_vec() })
     }
 }
-struct App {
-    globe: Globe,
-    screen: Option<Screen>,
-    instance: Instance,
-    adapter: Adapter,
-    dpr: f64,
-    /// 描き直しが要る印（指で動かした・タイルが届いた）
-    dirty: Arc<AtomicBool>,
-    /// 直近のコマの、CPU の仕事の時間（ms）
-    cpu: f64,
-    /// 前の絵が空くのを待った時間と、画面へ渡す時間（ms）
-    wait: f64,
-    show: f64,
-}
-/// 並びの順に片付ける＝窓は、その上の面より後まで残す
-struct Screen {
-    surface: Surface<'static>,
-    config: SurfaceConfiguration,
-    _window: NativeWindow,
-}
-fn open(instance: &Instance, window: &NativeWindow) -> Result<Surface<'static>, String> {
-    use wgpu::rwh::{AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle};
-    let target = SurfaceTargetUnsafe::RawHandle {
-        raw_display_handle: Some(RawDisplayHandle::Android(AndroidDisplayHandle::new())),
-        raw_window_handle: RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(window.ptr().cast())),
-    };
-    // SAFETY: 窓は Screen が surface より長く持つ
-    unsafe { instance.create_surface_unsafe(target) }.map_err(|e| e.to_string())
-}
-/// シェーダーが出す色はもう画面の値＝変換の付かない形を選ぶ
-fn plain(formats: &[TextureFormat]) -> Option<TextureFormat> {
-    [TextureFormat::Rgba8Unorm, TextureFormat::Bgra8Unorm].into_iter().find(|f| formats.contains(f))
-}
-impl App {
-    fn new(window: NativeWindow, sources: Sources, view: View, dpr: f64, tune: gpu::Tune, budget: u64, far: f64, small: f64, most: u32, signs: bool, names: Option<(String, Box<dyn Ink>)>) -> Result<App, String> {
-        let mut d = InstanceDescriptor::new_without_display_handle();
-        d.backends = Backends::VULKAN;
-        let instance = Instance::new(d);
-        let surface = open(&instance, &window)?;
-        let want = RequestAdapterOptions { compatible_surface: Some(&surface), ..Default::default() };
-        let adapter = pollster::block_on(instance.request_adapter(&want)).map_err(|e| e.to_string())?;
-        log::info!("{:?}", adapter.get_info());
-        let want = DeviceDescriptor { required_features: gpu::features(&adapter), required_limits: Limits::downlevel_defaults().using_resolution(adapter.limits()), memory_hints: gpu::BLOCKS, ..Default::default() };
-        let (device, queue) = pollster::block_on(adapter.request_device(&want)).map_err(|e| e.to_string())?;
-        let format = plain(&surface.get_capabilities(&adapter).formats).ok_or("no plain 8-bit surface format")?;
-        let dirty = Arc::new(AtomicBool::new(true));
-        let d = dirty.clone();
-        let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_sub(3).clamp(2, 6);
-        let o = Options { dpr, workers, budget, far, small, most, bake: tune.roads == gpu::Roads::Baked, signs };
-        let globe = Globe::new(gpu::Gpu::new(device, queue, format, tune), &sources, view, o, names, Arc::new(move || d.store(true, Ordering::Release)))?;
-        globe.problems.iter().for_each(|p| log::warn!("{p}"));
-        let mut app = App { globe, screen: None, instance, adapter, dpr, dirty, cpu: 0.0, wait: 0.0, show: 0.0 };
-        app.attach(surface, window, format)?;
-        Ok(app)
+struct Pane(NativeWindow);
+impl Window for Pane {
+    fn target(&self) -> SurfaceTargetUnsafe {
+        use wgpu::rwh::{AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle};
+        SurfaceTargetUnsafe::RawHandle {
+            raw_display_handle: Some(RawDisplayHandle::Android(AndroidDisplayHandle::new())),
+            raw_window_handle: RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(self.0.ptr().cast())),
+        }
     }
-    fn attach(&mut self, surface: Surface<'static>, window: NativeWindow, format: TextureFormat) -> Result<(), String> {
-        let (w, h) = (window.width().max(1) as u32, window.height().max(1) as u32);
-        let mut config = surface.get_default_config(&self.adapter, w, h).ok_or("the surface does not work with this GPU")?;
-        config.format = format;
-        config.view_formats = vec![];
-        config.present_mode = PresentMode::Fifo;
-        config.desired_maximum_frame_latency = 2;
-        surface.configure(&self.globe.gpu.device, &config);
-        self.screen = Some(Screen { surface, config, _window: window });
-        self.dirty.store(true, Ordering::Release);
-        Ok(())
-    }
-    /// 1 コマを描く。描く物が無ければ false
-    fn frame(&mut self) -> bool {
-        let Some(s) = &mut self.screen else { return false };
-        if !self.dirty.swap(false, Ordering::AcqRel) {
-            return false;
-        }
-        let before = Instant::now();
-        let device = &self.globe.gpu.device;
-        let _ = device.poll(PollType::Poll);
-        use CurrentSurfaceTexture::*;
-        let (to, stale) = match s.surface.get_current_texture() {
-            Success(t) => (t, false),
-            Suboptimal(t) => (t, true),
-            Outdated | Lost => {
-                s.surface.configure(device, &s.config);
-                self.dirty.store(true, Ordering::Release);
-                return false;
-            }
-            _ => {
-                self.dirty.store(true, Ordering::Release);
-                return false;
-            }
-        };
-        let start = Instant::now();
-        self.wait = (start - before).as_secs_f64() * 1e3;
-        let more = self.globe.frame(&to.texture.create_view(&Default::default()), (s.config.width, s.config.height));
-        self.cpu = start.elapsed().as_secs_f64() * 1e3;
-        let done = Instant::now();
-        self.globe.gpu.queue.present(to);
-        self.show = done.elapsed().as_secs_f64() * 1e3;
-        if stale {
-            s.surface.configure(&self.globe.gpu.device, &s.config);
-        }
-        if more {
-            self.dirty.store(true, Ordering::Release);
-        }
-        true
+    fn size(&self) -> (u32, u32) {
+        (self.0.width().max(1) as u32, self.0.height().max(1) as u32)
     }
 }
+type App = host::Host<Pane>;
 /// 芯の中の失敗で、アプリごと落とさない：Kotlin の例外にして返す
 fn guard<T>(env: &mut JNIEnv, or: T, f: impl FnOnce(&mut JNIEnv) -> Result<T, String>) -> T {
-    let e = match catch_unwind(AssertUnwindSafe(|| f(env))) {
-        Ok(Ok(v)) => return v,
-        Ok(Err(e)) => e,
-        Err(p) => p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_else(|| "the native core stopped".into()),
+    let e = match host::safely(|| f(env)) {
+        Ok(v) => return v,
+        Err(e) => e,
     };
     log::error!("{e}");
     let _ = env.throw_new("java/lang/RuntimeException", e);
@@ -165,9 +69,9 @@ fn app<'a>(at: jlong) -> Result<&'a mut App, String> {
     // SAFETY: at は create が返した番地で、destroy の後に Kotlin は呼ばない（どちらも同じ糸）
     unsafe { (at as *mut App).as_mut() }.ok_or_else(|| "the globe is closed".into())
 }
-fn window(env: &JNIEnv, surface: &JObject) -> Result<NativeWindow, String> {
+fn window(env: &JNIEnv, surface: &JObject) -> Result<Pane, String> {
     // SAFETY: surface は android.view.Surface
-    unsafe { NativeWindow::from_surface(env.get_raw(), surface.as_raw()) }.ok_or_else(|| "no window".into())
+    unsafe { NativeWindow::from_surface(env.get_raw(), surface.as_raw()) }.map(Pane).ok_or_else(|| "no window".into())
 }
 /// sources＝改行で区切った「名前=場所」
 #[unsafe(no_mangle)]
@@ -177,19 +81,11 @@ extern "system" fn Java_org_orthoearth_globe_Native_create(
     android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("ortho"));
     guard(&mut env, 0, |env| {
         let list: String = env.get_string(&sources).map_err(|e| e.to_string())?.into();
-        let find = |k: &str| list.lines().find_map(|l| l.split_once('=').filter(|p| p.0 == k)).map(|p| p.1.to_string());
-        let s = Sources { map: find("map").ok_or("no map bundle")?, patch: find("patch"), dem: find("dem"), world: find("world"), coast: find("coast"), buildings: list.lines().filter_map(|l| l.strip_prefix("buildings=")).map(String::from).collect(), places: find("places"), words: find("words") };
+        let s = host::sources(&list)?;
         let lang: String = env.get_string(&lang).map_err(|e| e.to_string())?.into();
         let names = if lang.is_empty() { None } else { Some((lang, Box::new(Pen::new(env).map_err(|e| e.to_string())?) as Box<dyn Ink>)) };
         let w = window(env, &surface)?;
-        let mut a = App::new(w, s, View { lon, lat, zoom, pitch, bearing }, dpr, gpu::Tune { trim: trim != 0, thin: thin as f32, samples: samples as u32, aniso: aniso as u16, lean: lean != 0, roads: match roads {
-            0 => gpu::Roads::Off,
-            5 => gpu::Roads::Baked,
-            1 => gpu::Roads::Copies,
-            3 => gpu::Roads::Unpainted,
-            4 => gpu::Roads::Plain,
-            _ => gpu::Roads::Pulled,
-        } }, budget as u64, far, small, most as u32, signs != 0, names)?;
+        let mut a = App::new(w, s, View { lon, lat, zoom, pitch, bearing }, gpu::Tune { trim: trim != 0, thin: thin as f32, samples: samples as u32, aniso: aniso as u16, lean: lean != 0, roads: host::roads(roads) }, Options { dpr, workers: 0, budget: budget as u64, far, small, most: most as u32, bake: false, signs: signs != 0 }, names)?;
         a.globe.ease = ease != 0;
         Ok(Box::into_raw(Box::new(a)) as jlong)
     })
@@ -208,15 +104,8 @@ extern "system" fn Java_org_orthoearth_globe_Native_destroy(mut env: JNIEnv, _: 
 #[unsafe(no_mangle)]
 extern "system" fn Java_org_orthoearth_globe_Native_surface(mut env: JNIEnv, _: JClass, at: jlong, surface: JObject) {
     guard(&mut env, (), |env| {
-        let a = app(at)?;
-        a.screen = None;
-        if surface.is_null() {
-            return Ok(());
-        }
-        let w = window(env, &surface)?;
-        let s = open(&a.instance, &w)?;
-        let format = plain(&s.get_capabilities(&a.adapter).formats).ok_or("no plain 8-bit surface format")?;
-        a.attach(s, w, format)
+        let w = if surface.is_null() { None } else { Some(window(env, &surface)?) };
+        app(at)?.replace(w)
     })
 }
 #[unsafe(no_mangle)]
@@ -229,32 +118,21 @@ extern "system" fn Java_org_orthoearth_globe_Native_gesture(
     mut env: JNIEnv, _: JClass, at: jlong, x0: jdouble, y0: jdouble, x1: jdouble, y1: jdouble, scale: jdouble, turn: jdouble, tilt: jdouble,
 ) {
     guard(&mut env, (), |_| {
-        let a = app(at)?;
-        let k = 1.0 / a.dpr;
-        if tilt != 0.0 {
-            a.globe.tilt(tilt);
-        } else {
-            a.globe.gesture((x0 * k, y0 * k), (x1 * k, y1 * k), scale, turn);
-        }
-        a.dirty.store(true, Ordering::Release);
+        app(at)?.gesture((x0, y0), (x1, y1), scale, turn, tilt);
         Ok(())
     })
 }
 #[unsafe(no_mangle)]
 extern "system" fn Java_org_orthoearth_globe_Native_held(mut env: JNIEnv, _: JClass, at: jlong, held: jboolean) {
     guard(&mut env, (), |_| {
-        let a = app(at)?;
-        a.globe.held = held != 0;
-        a.dirty.store(true, Ordering::Release);
+        app(at)?.held(held != 0);
         Ok(())
     })
 }
 #[unsafe(no_mangle)]
 extern "system" fn Java_org_orthoearth_globe_Native_look(mut env: JNIEnv, _: JClass, at: jlong, lon: jdouble, lat: jdouble, zoom: jdouble, pitch: jdouble, bearing: jdouble) {
     guard(&mut env, (), |_| {
-        let a = app(at)?;
-        a.globe.look(View { lon, lat, zoom, pitch, bearing });
-        a.dirty.store(true, Ordering::Release);
+        app(at)?.look(View { lon, lat, zoom, pitch, bearing });
         Ok(())
     })
 }
@@ -269,8 +147,7 @@ extern "system" fn Java_org_orthoearth_globe_Native_hot(mut env: JNIEnv, _: JCla
 #[unsafe(no_mangle)]
 extern "system" fn Java_org_orthoearth_globe_Native_memory(mut env: JNIEnv, _: JClass, at: jlong) -> jstring {
     guard(&mut env, std::ptr::null_mut(), |env| {
-        let r = app(at)?.globe.gpu.device.generate_allocator_report();
-        let t = r.map_or(String::new(), |r| format!(" gpu_used={} gpu_held={} gpu_blocks={}", r.total_allocated_bytes >> 20, r.total_reserved_bytes >> 20, r.blocks.len()));
+        let t = app(at)?.memory();
         Ok(env.new_string(t).map_err(|e| e.to_string())?.into_raw())
     })
 }
@@ -278,14 +155,7 @@ extern "system" fn Java_org_orthoearth_globe_Native_memory(mut env: JNIEnv, _: J
 #[unsafe(no_mangle)]
 extern "system" fn Java_org_orthoearth_globe_Native_stats(mut env: JNIEnv, _: JClass, at: jlong) -> jstring {
     guard(&mut env, std::ptr::null_mut(), |env| {
-        let a = app(at)?;
-        let (v, s) = (a.globe.camera.view, a.globe.stats());
-        let alt = math::to_lon_lat(a.globe.camera.eye().pos).2;
-        let (t, n) = (a.globe.town_stats(), a.globe.label_stats());
-        let t = format!(
-            "lon={:.5} lat={:.5} zoom={:.2} pitch={:.0} bearing={:.0} alt={alt:.0} cpu={:.2} gpu={:.2} drawn={} missing={} loading={} held={} mb={:.0} failed={} draws={} segments={} towns={} wait={} tris={} town_mb={:.0} small={:.1} light={} names={} streets={} ink={} names_wait={} names_held={} names_ms={:.2} land_ms={:.2} pick_ms={:.2} label_ms={:.2} draw_ms={:.2} street_ms={:.2} lines={} spots={} tries={} wait_ms={:.2} show_ms={:.2}",
-            v.lon, v.lat, v.zoom, v.pitch, v.bearing, a.cpu, a.globe.gpu.gpu_ms(), s.drawn, s.missing, s.loading, s.held, s.bytes as f64 / 1048576.0, s.failed, a.globe.gpu.load.0, a.globe.gpu.load.1, t.drawn, t.missing, t.triangles, t.bytes as f64 / 1048576.0, t.small, a.globe.gpu.light as u8, n.drawn, n.streets, n.waiting, n.missing, n.held, n.ms, a.globe.spent[0], a.globe.spent[1], a.globe.spent[2], a.globe.spent[3], n.street_ms, n.work[0], n.work[1], n.work[2], a.wait, a.show
-        );
+        let t = app(at)?.stats();
         Ok(env.new_string(t).map_err(|e| e.to_string())?.into_raw())
     })
 }

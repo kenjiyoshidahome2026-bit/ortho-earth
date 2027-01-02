@@ -5,6 +5,7 @@ pub mod camera;
 pub mod data;
 pub mod gpu;
 pub mod ground;
+pub mod host;
 pub mod hpxd;
 pub mod labels;
 pub mod lines;
@@ -29,6 +30,11 @@ fn yielding(work: impl FnOnce()) {
     #[cfg(any(target_os = "android", target_os = "linux"))]
     unsafe {
         libc::setpriority(libc::PRIO_PROCESS, 0, 5);
+    }
+    // SAFETY: 今の糸の段階を、描く糸（user interactive）の 1 つ下にするだけ
+    #[cfg(target_vendor = "apple")]
+    unsafe {
+        libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INITIATED, 0);
     }
     work();
 }

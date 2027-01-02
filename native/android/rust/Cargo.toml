@@ -16,5 +16,4 @@ jni = "0.21"
 log = "0.4"
 ndk = "0.9"
 ortho-core = { path = "../../core" }
-pollster = "0.4"
 wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "vulkan"] }

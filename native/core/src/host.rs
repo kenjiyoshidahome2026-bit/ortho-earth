@@ -1,0 +1,183 @@
+//! 端末の画面に出す所：GPU を開き、画面の面を持ち、コマを出す。Android（android/rust）と iPhone（ios/rust）の橋で共通。
+//! 描くのも呼ぶのも、いつも同じ 1 本の糸。
+use crate::labels::Ink;
+use crate::{Globe, Options, camera::View, data::Sources, gpu, math};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
+use wgpu::*;
+
+/// 描く先の窓。Host が面より長く持つ
+pub trait Window {
+    /// 面を作るための、生の番地
+    fn target(&self) -> SurfaceTargetUnsafe;
+    /// 大きさ（画素）
+    fn size(&self) -> (u32, u32);
+}
+fn open<W: Window>(instance: &Instance, window: &W) -> Result<Surface<'static>, String> {
+    // SAFETY: 窓は Screen が surface より長く持つ
+    unsafe { instance.create_surface_unsafe(window.target()) }.map_err(|e| e.to_string())
+}
+/// 地球儀と、その出し先。Android と iPhone の橋が使う
+pub struct Host<W> {
+    pub globe: Globe,
+    screen: Option<Screen<W>>,
+    instance: Instance,
+    adapter: Adapter,
+    pub dpr: f64,
+    /// 描き直しが要る印（指で動かした・タイルが届いた）
+    pub dirty: Arc<AtomicBool>,
+    /// 直近のコマの、CPU の仕事の時間（ms）
+    cpu: f64,
+    /// 前の絵が空くのを待った時間と、画面へ渡す時間（ms）
+    wait: f64,
+    show: f64,
+}
+/// 並びの順に片付ける＝窓は、その上の面より後まで残す
+struct Screen<W> {
+    surface: Surface<'static>,
+    config: SurfaceConfiguration,
+    _window: W,
+}
+/// シェーダーが出す色はもう画面の値＝変換の付かない形を選ぶ
+fn plain(formats: &[TextureFormat]) -> Option<TextureFormat> {
+    [TextureFormat::Rgba8Unorm, TextureFormat::Bgra8Unorm].into_iter().find(|f| formats.contains(f))
+}
+impl<W: Window> Host<W> {
+    /// o の workers と bake はここで決める
+    pub fn new(window: W, sources: Sources, view: View, tune: gpu::Tune, o: Options, names: Option<(String, Box<dyn Ink>)>) -> Result<Host<W>, String> {
+        let mut d = InstanceDescriptor::new_without_display_handle();
+        d.backends = Backends::VULKAN | Backends::METAL;
+        let instance = Instance::new(d);
+        let surface = open(&instance, &window)?;
+        let want = RequestAdapterOptions { compatible_surface: Some(&surface), ..Default::default() };
+        let adapter = pollster::block_on(instance.request_adapter(&want)).map_err(|e| e.to_string())?;
+        log::info!("{:?}", adapter.get_info());
+        let want = DeviceDescriptor { required_features: gpu::features(&adapter), required_limits: Limits::downlevel_defaults().using_resolution(adapter.limits()), memory_hints: gpu::BLOCKS, ..Default::default() };
+        let (device, queue) = pollster::block_on(adapter.request_device(&want)).map_err(|e| e.to_string())?;
+        let format = plain(&surface.get_capabilities(&adapter).formats).ok_or("no plain 8-bit surface format")?;
+        let dirty = Arc::new(AtomicBool::new(true));
+        let d = dirty.clone();
+        let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_sub(3).clamp(2, 6);
+        let dpr = o.dpr;
+        let o = Options { workers, bake: tune.roads == gpu::Roads::Baked, ..o };
+        let globe = Globe::new(gpu::Gpu::new(device, queue, format, tune), &sources, view, o, names, Arc::new(move || d.store(true, Ordering::Release)))?;
+        globe.problems.iter().for_each(|p| log::warn!("{p}"));
+        let mut host = Host { globe, screen: None, instance, adapter, dpr, dirty, cpu: 0.0, wait: 0.0, show: 0.0 };
+        host.attach(surface, window, format)?;
+        Ok(host)
+    }
+    fn attach(&mut self, surface: Surface<'static>, window: W, format: TextureFormat) -> Result<(), String> {
+        let (w, h) = window.size();
+        let (w, h) = (w.max(1), h.max(1));
+        let mut config = surface.get_default_config(&self.adapter, w, h).ok_or("the surface does not work with this GPU")?;
+        config.format = format;
+        config.view_formats = vec![];
+        config.present_mode = PresentMode::Fifo;
+        config.desired_maximum_frame_latency = 2;
+        surface.configure(&self.globe.gpu.device, &config);
+        self.screen = Some(Screen { surface, config, _window: window });
+        self.dirty.store(true, Ordering::Release);
+        Ok(())
+    }
+    /// 画面の面が替わった。None＝無くなった（戻るまでに、もう触らない）
+    pub fn replace(&mut self, window: Option<W>) -> Result<(), String> {
+        self.screen = None;
+        let Some(w) = window else { return Ok(()) };
+        let s = open(&self.instance, &w)?;
+        let format = plain(&s.get_capabilities(&self.adapter).formats).ok_or("no plain 8-bit surface format")?;
+        self.attach(s, w, format)
+    }
+    /// 1 コマを描く。描く物が無ければ false
+    pub fn frame(&mut self) -> bool {
+        let Some(s) = &mut self.screen else { return false };
+        if !self.dirty.swap(false, Ordering::AcqRel) {
+            return false;
+        }
+        let before = Instant::now();
+        let device = &self.globe.gpu.device;
+        let _ = device.poll(PollType::Poll);
+        use CurrentSurfaceTexture::*;
+        let (to, stale) = match s.surface.get_current_texture() {
+            Success(t) => (t, false),
+            Suboptimal(t) => (t, true),
+            Outdated | Lost => {
+                s.surface.configure(device, &s.config);
+                self.dirty.store(true, Ordering::Release);
+                return false;
+            }
+            _ => {
+                self.dirty.store(true, Ordering::Release);
+                return false;
+            }
+        };
+        let start = Instant::now();
+        self.wait = (start - before).as_secs_f64() * 1e3;
+        let more = self.globe.frame(&to.texture.create_view(&Default::default()), (s.config.width, s.config.height));
+        self.cpu = start.elapsed().as_secs_f64() * 1e3;
+        let done = Instant::now();
+        self.globe.gpu.queue.present(to);
+        self.show = done.elapsed().as_secs_f64() * 1e3;
+        if stale {
+            s.surface.configure(&self.globe.gpu.device, &s.config);
+        }
+        if more {
+            self.dirty.store(true, Ordering::Release);
+        }
+        true
+    }
+    /// 指の動き（画素）：from に在った地面が to へ来る。tilt＝傾ける度（0 でなければ、傾けるだけ）
+    pub fn gesture(&mut self, from: (f64, f64), to: (f64, f64), scale: f64, turn: f64, tilt: f64) {
+        let k = 1.0 / self.dpr;
+        if tilt != 0.0 {
+            self.globe.tilt(tilt);
+        } else {
+            self.globe.gesture((from.0 * k, from.1 * k), (to.0 * k, to.1 * k), scale, turn);
+        }
+        self.dirty.store(true, Ordering::Release);
+    }
+    pub fn held(&mut self, held: bool) {
+        self.globe.held = held;
+        self.dirty.store(true, Ordering::Release);
+    }
+    pub fn look(&mut self, v: View) {
+        self.globe.look(v);
+        self.dirty.store(true, Ordering::Release);
+    }
+    /// GPU のメモリ：使っている分と、まとめて確保してある分（MB）
+    pub fn memory(&self) -> String {
+        let r = self.globe.gpu.device.generate_allocator_report();
+        r.map_or(String::new(), |r| format!(" gpu_used={} gpu_held={} gpu_blocks={}", r.total_allocated_bytes >> 20, r.total_reserved_bytes >> 20, r.blocks.len()))
+    }
+    /// 今の視点と、測った値：空白区切りの「名前=値」
+    pub fn stats(&self) -> String {
+        let (v, s) = (self.globe.camera.view, self.globe.stats());
+        let alt = math::to_lon_lat(self.globe.camera.eye().pos).2;
+        let (t, n) = (self.globe.town_stats(), self.globe.label_stats());
+        format!(
+            "lon={:.5} lat={:.5} zoom={:.2} pitch={:.0} bearing={:.0} alt={alt:.0} cpu={:.2} gpu={:.2} drawn={} missing={} loading={} held={} mb={:.0} failed={} draws={} segments={} towns={} wait={} tris={} town_mb={:.0} small={:.1} light={} names={} streets={} ink={} names_wait={} names_held={} names_ms={:.2} land_ms={:.2} pick_ms={:.2} label_ms={:.2} draw_ms={:.2} street_ms={:.2} lines={} spots={} tries={} wait_ms={:.2} show_ms={:.2}",
+            v.lon, v.lat, v.zoom, v.pitch, v.bearing, self.cpu, self.globe.gpu.gpu_ms(), s.drawn, s.missing, s.loading, s.held, s.bytes as f64 / 1048576.0, s.failed, self.globe.gpu.load.0, self.globe.gpu.load.1, t.drawn, t.missing, t.triangles, t.bytes as f64 / 1048576.0, t.small, self.globe.gpu.light as u8, n.drawn, n.streets, n.waiting, n.missing, n.held, n.ms, self.globe.spent[0], self.globe.spent[1], self.globe.spent[2], self.globe.spent[3], n.street_ms, n.work[0], n.work[1], n.work[2], self.wait, self.show
+        )
+    }
+}
+/// 改行で区切った「名前=場所」から、束の在りかを読む
+pub fn sources(list: &str) -> Result<Sources, String> {
+    let find = |k: &str| list.lines().find_map(|l| l.split_once('=').filter(|p| p.0 == k)).map(|p| p.1.to_string());
+    Ok(Sources { map: find("map").ok_or("no map bundle")?, patch: find("patch"), dem: find("dem"), world: find("world"), coast: find("coast"), buildings: list.lines().filter_map(|l| l.strip_prefix("buildings=")).map(String::from).collect(), places: find("places"), words: find("words") })
+}
+/// 道の描き方の番号（アプリから渡す物）
+pub fn roads(n: i32) -> gpu::Roads {
+    match n {
+        0 => gpu::Roads::Off,
+        5 => gpu::Roads::Baked,
+        1 => gpu::Roads::Copies,
+        3 => gpu::Roads::Unpainted,
+        4 => gpu::Roads::Plain,
+        _ => gpu::Roads::Pulled,
+    }
+}
+/// 芯の中の失敗で、アプリごと落とさない
+pub fn safely<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+        .unwrap_or_else(|p| Err(p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_else(|| "the native core stopped".into())))
+}

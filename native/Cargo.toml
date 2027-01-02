@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["core", "android/rust"]
+members = ["core", "android/rust", "ios/rust"]
 
 [profile.release]
 lto = true

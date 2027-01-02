@@ -1,0 +1,202 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+		0E0000000000000000000004 /* OrthoTrial.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OrthoTrial.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		0E0000000000000000000006 /* globe */ = {isa = PBXFileSystemSynchronizedRootGroup; path = globe; sourceTree = "<group>"; };
+		0E0000000000000000000007 /* app */ = {isa = PBXFileSystemSynchronizedRootGroup; path = app; sourceTree = "<group>"; };
+		0E0000000000000000000002 = {
+			isa = PBXGroup;
+			children = (
+				0E0000000000000000000006 /* globe */,
+				0E0000000000000000000007 /* app */,
+				0E0000000000000000000003 /* Products */,
+			);
+			sourceTree = "<group>";
+			usesTabs = 1;
+		};
+		0E0000000000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				0E0000000000000000000004 /* OrthoTrial.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		0E0000000000000000000005 /* OrthoTrial */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 0E000000000000000000000D;
+			buildPhases = (
+				0E000000000000000000000B /* core */,
+				0E0000000000000000000008,
+				0E0000000000000000000009,
+				0E000000000000000000000A,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				0E0000000000000000000006 /* globe */,
+				0E0000000000000000000007 /* app */,
+			);
+			name = OrthoTrial;
+			productName = OrthoTrial;
+			productReference = 0E0000000000000000000004 /* OrthoTrial.app */;
+			productType = "com.apple.product-type.application";
+		};
+		0E0000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 2730;
+			};
+			buildConfigurationList = 0E000000000000000000000C;
+			developmentRegion = ja;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				ja,
+				en,
+				Base,
+			);
+			mainGroup = 0E0000000000000000000002;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 0E0000000000000000000003 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				0E0000000000000000000005 /* OrthoTrial */,
+			);
+		};
+		0E000000000000000000000B /* core */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = core;
+			outputPaths = (
+				"$(BUILT_PRODUCTS_DIR)/libortho.a",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"$SRCROOT/build-core.sh\"\n";
+		};
+		0E0000000000000000000008 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0E0000000000000000000009 = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0E000000000000000000000A = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0E000000000000000000000E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		0E000000000000000000000F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		0E0000000000000000000010 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				LIBRARY_SEARCH_PATHS = "$(BUILT_PRODUCTS_DIR)";
+				MARKETING_VERSION = 0.0.1;
+				OTHER_LDFLAGS = "-lortho -framework Metal -framework QuartzCore -framework CoreText -framework Security";
+				PRODUCT_BUNDLE_IDENTIFIER = org.orthoearth.trial;
+				PRODUCT_NAME = OrthoTrial;
+				SWIFT_OBJC_BRIDGING_HEADER = globe/ortho.h;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		0E0000000000000000000011 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				LIBRARY_SEARCH_PATHS = "$(BUILT_PRODUCTS_DIR)";
+				MARKETING_VERSION = 0.0.1;
+				OTHER_LDFLAGS = "-lortho -framework Metal -framework QuartzCore -framework CoreText -framework Security";
+				PRODUCT_BUNDLE_IDENTIFIER = org.orthoearth.trial;
+				PRODUCT_NAME = OrthoTrial;
+				SWIFT_OBJC_BRIDGING_HEADER = globe/ortho.h;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		0E000000000000000000000C = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0E000000000000000000000E /* Debug */,
+				0E000000000000000000000F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		0E000000000000000000000D = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0E0000000000000000000010 /* Debug */,
+				0E0000000000000000000011 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+	};
+	rootObject = 0E0000000000000000000001 /* Project object */;
+}

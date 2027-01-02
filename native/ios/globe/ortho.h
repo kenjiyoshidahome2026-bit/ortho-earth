@@ -1,0 +1,35 @@
+// Rust の芯（ios/rust）への口。どれも GlobeView の描く糸から呼ぶ
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+typedef struct Ortho Ortho;
+typedef struct {
+	double lon, lat, zoom, pitch, bearing;
+} OrthoView;
+typedef struct {
+	double dpr, far_, thin, small_;
+	uint64_t budget;
+	uint32_t samples, aniso;
+	int32_t roads;
+	uint32_t most;
+	bool lean, trim, ease, signs;
+} OrthoTune;
+/// 字を絵にする口。書けたら、戻る前に sink を付けて ortho_inked を呼ぶ（裏の糸から来る）
+typedef void (*OrthoDraw)(const char *_Nonnull text, float px, bool bold, float halo, void *_Nullable sink);
+/// data＝1 画素 2 バイト（字の濃さ・縁取りの濃さ）。写し取るので、戻ったら捨ててよい
+void ortho_inked(void *_Nullable sink, uint32_t w, uint32_t h, float width, const uint8_t *_Nonnull data);
+
+Ortho *_Nullable ortho_create(void *_Nonnull layer, uint32_t w, uint32_t h, const char *_Nonnull sources, OrthoView view, OrthoTune tune, const char *_Nonnull lang, OrthoDraw _Nonnull draw);
+void ortho_destroy(Ortho *_Nullable at);
+bool ortho_surface(Ortho *_Nonnull at, void *_Nullable layer, uint32_t w, uint32_t h);
+/// 1＝描いた・0＝描く物が無い・-1＝失敗
+int32_t ortho_frame(Ortho *_Nonnull at);
+void ortho_gesture(Ortho *_Nonnull at, double x0, double y0, double x1, double y1, double scale, double turn, double tilt);
+void ortho_held(Ortho *_Nonnull at, bool held);
+void ortho_look(Ortho *_Nonnull at, OrthoView view);
+void ortho_hot(Ortho *_Nonnull at, bool hot);
+size_t ortho_stats(Ortho *_Nonnull at, bool memory, char *_Nonnull to, size_t room);
+/// この糸で最後に起きた失敗の訳
+size_t ortho_error(char *_Nonnull to, size_t room);

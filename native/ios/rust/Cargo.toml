@@ -1,0 +1,16 @@
+[package]
+name = "ortho-ios"
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.98"
+license = "GPL-3.0-or-later"
+description = "Swift から芯（ortho-core）を呼ぶ橋"
+
+[lib]
+name = "ortho"
+crate-type = ["staticlib"]
+
+[target.'cfg(target_os = "ios")'.dependencies]
+log = { version = "0.4", features = ["std"] }
+ortho-core = { path = "../../core" }
+wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "metal"] }
