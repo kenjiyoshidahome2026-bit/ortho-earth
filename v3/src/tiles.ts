@@ -47,6 +47,7 @@ export class Tile {
 	/** 衛星の絵が読めなかった回数（0＝揃っている）。地面は出したまま、間を空けて作り直す */
 	lost = 0;
 	/** 衛星の絵を切っている間に作った＝入れた時に作り直す */ plain = false;
+	/** 道を地面の絵に描き込ませた */ paved = false;
 	/** 描いた重ねるデータの版（0＝切っている間に作った） */ drawn = 0;
 	/** 地面が届いた時刻・このコマの溶け具合（1＝全部見える・0〜1＝現れる途中・負＝その分だけ消えた、替わられる側） */
 	born = -Infinity;
@@ -209,6 +210,7 @@ export class Tiles {
 	/** 建物・木・鉄塔を立てる */ standing = true;
 	powerOrder = -1;
 	/** 低スペックモード：注視点より遠い地面ほど、粗い段で描く */ lite = false;
+	/** 道を地面の絵に描き込む */ private pave = false;
 	private o: TilesOptions;
 	private frame = 0;
 	private wants: Want[] = [];
@@ -486,6 +488,7 @@ export class Tiles {
 			t.busy.add(job);
 			const photo = this.satellite,
 				over = this.over,
+				pave = this.pave,
 				edition = over ? this.edition : 0,
 				asked = this.edition,
 				make = job === "buildings" ? t.allow : t.make;
@@ -494,7 +497,7 @@ export class Tiles {
 					at,
 					job,
 					job === "ground"
-						? { order: t.order, npix: t.npix, photo, over }
+						? { order: t.order, npix: t.npix, photo, over, pave }
 						: job === "buildings"
 							? { order: t.order, npix: t.npix, make }
 							: job === "solids"
@@ -509,6 +512,7 @@ export class Tiles {
 							if (job === "ground") {
 								t.plain = !photo && hasPhoto(t.order, this.o.dpr);
 								t.drawn = edition;
+								t.paved = pave;
 							}
 							this.keep(t, job, v, make);
 						});
@@ -533,6 +537,16 @@ export class Tiles {
 					t.lost = 1;
 					t.retry = 0;
 				}
+	}
+	/** 道を地面の絵に描き込むか。変えたら作り直す（できるまでは、前の絵のまま） */
+	setPave(on: boolean): void {
+		if (on === this.pave) return;
+		this.pave = on;
+		for (const t of this.live)
+			if (t.mesh) {
+				t.lost = t.paved === on ? 0 : 1;
+				t.retry = 0;
+			}
 	}
 	/** 重ねるデータの入り切り（同じ） */
 	setOver(on: boolean): void {
@@ -662,7 +676,7 @@ export class Tiles {
 				const wait = Math.min(3000 * 2 ** (t.lost - 1), 60000);
 				t.retry = performance.now() + wait;
 				setTimeout(this.o.changed, wait + 50);
-			} else if ((t.plain && this.satellite) || (this.over && t.drawn !== this.edition)) t.lost = 1; // 作っている間に入れた
+			} else if ((t.plain && this.satellite) || (this.over && t.drawn !== this.edition) || t.paved !== this.pave) t.lost = 1; // 作っている間に入れた
 		}
 	}
 	/** 山の影。元の標高を使い回すので、いつも同じ worker へ */

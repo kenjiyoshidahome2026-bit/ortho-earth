@@ -2,13 +2,13 @@
 // 絵はタイルの番地ごとに描き直す＝束の一番細かい段より寄っても、線は鋭いまま。
 import type { Overlays } from "./overlay.ts";
 import type { Data, Feature, Found, Heights, Layer } from "./data.ts";
-import { clamp, ecef, frameAt, dot, sub, tilePoint, tileSide } from "./math.ts";
+import { clamp, ecef, frameAt, dot, smoothstep, sub, tilePoint, tileSide } from "./math.ts";
 import type { V3 } from "./math.ts";
-import { buildLines } from "./lines.ts";
+import { buildLines, kindOf } from "./lines.ts";
 import type { Lines } from "./lines.ts";
 import type { Words } from "./sheet.ts";
 import { metersPerPixel } from "./camera.ts";
-import { BARE, GREEN, GREENS, LAKES_TO, LAND, RIVER, RIVERS, SATELLITE, WATER, at } from "./style.ts";
+import { BARE, GREEN, GREENS, LAKES_TO, LAND, LITE, RIVER, RIVERS, ROADS, SATELLITE, WATER, at } from "./style.ts";
 
 /** 絵の 1 辺（画素）と、格子の分割 */
 export const TEX = 512,
@@ -66,6 +66,7 @@ export async function buildGround(
 	dpr: number,
 	satellite = true,
 	overlays: Overlays | null = null,
+	/** 道を、線ではなく地面の絵に描き込む（低スペックモード） */ pave = false,
 ): Promise<Ground> {
 	if (data.bare) return bareGround(data, order, npix);
 	const high = data.heights(order, npix);
@@ -85,12 +86,14 @@ export async function buildGround(
 		if (h < min) min = h;
 		if (h > max) max = h;
 	}
-	const vertices = mesh(order, npix, heights, dem);
+	const vertices = mesh(order, npix, heights, dem),
+		roads = [layers.get("roads"), layers.get("lines"), layers.get("aerialways")],
+		paved = pave && !over?.image && tileZoom(order, dpr) >= LITE.pave.from; // 重ねるデータの絵は地面の絵の上＝道を隠さないよう、線のまま
 	return {
 		words: over?.words?.((u, v) => dem.at(u, v)),
 		vertices,
-		lines: buildLines([layers.get("roads"), layers.get("lines"), layers.get("aerialways")], order, npix, dpr, vertices),
-		picture: paint(layers, order, npix, dpr, data.plain),
+		lines: buildLines(roads, order, npix, dpr, vertices, paved),
+		picture: paint(layers, order, npix, dpr, data.plain, paved ? roads : []),
 		photo: photo?.image?.transferToImageBitmap(),
 		over: over?.image ?? undefined,
 		lost: photo?.lost || over?.lost,
@@ -238,9 +241,16 @@ export const tileZoom = (order: number, dpr: number): number => Math.log2(meters
 /** 衛星の絵を見せる zoom に出る段か（傾けた時の手前の分も見込む） */
 export const hasPhoto = (order: number, dpr: number): boolean => tileZoom(order - 1, dpr) < SATELLITE.fade[1] + 0.35;
 
-function paint(layers: Map<string, Found<Layer>>, order: number, npix: number, dpr: number, plain = WATER): ImageBitmap {
+function paint(
+	layers: Map<string, Found<Layer>>,
+	order: number,
+	npix: number,
+	dpr: number,
+	plain = WATER,
+	roads: (Found<Layer> | undefined)[],
+): ImageBitmap {
 	const cv = new OffscreenCanvas(TEX, TEX),
-		g = cv.getContext("2d", { alpha: false })!;
+		g = cv.getContext("2d", { alpha: !!roads.length })!;
 	const side = tileSide(order),
 		z = tileZoom(order, dpr);
 	const each = (name: string, type: number, fn: (f: Feature, w: Window) => void) => {
@@ -308,6 +318,38 @@ function paint(layers: Map<string, Found<Layer>>, order: number, npix: number, d
 			trace(g, f, w);
 			g.fillStyle = f.props.kind === "island" ? LAND : WATER;
 			g.fill("evenodd");
+		});
+
+	// 道（トンネルの点線は線のまま＝lines.ts）：縁を全部敷いてから、種類の低い順に中を塗る。種類ごとに 1 つの形にまとめる＝交わる所を 2 度塗らない
+	const kinds: [Feature, Window][][] = ROADS.map(() => []);
+	for (const l of roads) {
+		if (!l) continue;
+		const w = windowOf(order, npix, l.order, TEX);
+		for (const f of l.data.features)
+			if (f.type === 1 && !f.props.is_tunnel && inside(f, w) && z >= (+f.props.minzoom || 0) - 1.2) kinds[kindOf(f)]?.push([f, w]);
+	}
+	for (const edge of [true, false])
+		ROADS.forEach((r, k) => {
+			if (!kinds[k].length || (edge && !r.casing)) return;
+			const q = r.from >= 14 ? z - LITE.pave.late : z;
+			let width = at(r.width, q) * smoothstep(r.from - (r.soft ?? 1), r.from, q) * (1 - smoothstep(r.to ?? 99, (r.to ?? 99) + 1, q));
+			if (edge) width = (width + at(r.casing!.add, q)) * smoothstep(r.casing!.from, r.casing!.from + 0.5, q);
+			if (width < 0.05) return;
+			g.beginPath();
+			for (const [f, w] of kinds[k])
+				for (const p of f.parts)
+					for (let i = 0; i < p.length; i += 2) {
+						const x = p[i] * w.s + w.x,
+							y = p[i + 1] * w.s + w.y;
+						if (i) g.lineTo(x, y);
+						else g.moveTo(x, y);
+					}
+			stroke(edge ? r.casing!.color : r.color, width * LITE.pave.bold);
+			// 夜に街灯で照らす所の印：少しだけ透かす（色は変わらない。縁は中の下にも敷いてある＝印は中だけに付ける）
+			if (edge) return;
+			g.globalCompositeOperation = "destination-out";
+			stroke("rgba(0,0,0,.25)", width * LITE.pave.bold);
+			g.globalCompositeOperation = "source-over";
 		});
 
 	return cv.transferToImageBitmap();
